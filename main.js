@@ -1,9 +1,26 @@
 import './main.css'
 import { bootGame } from './vendor/packages/brick-frame-game/runtime/game-boot.js'
+import { readLanguage } from './vendor/packages/brick-frame-game/runtime/language.js'
 import { initGameThumbnails } from './thumbnails.js'
 import { createAudioEngine } from './audio.js'
+import { initWebglRelease } from './webgl-release.js'
+import { installBufferCache } from './webgl-buffer-cache.js'
+import { initCrashGuard } from './crash-guard.js'
+import { initWebglRecovery } from './webgl-recovery.js'
+import { createNotice } from './notice.js'
 import { Elm } from './src/Main.elm'
 import { tiltSteerOptions } from './steer-mode.js'
+
+// The boot guard (crash-guard.js): when the previous page did not end
+// normally (iOS killed it, most likely for memory, and reloaded it), this
+// load starts in safe mode: the race canvas at a lower resolution
+// (`Ports.safeModeChanged`) and undrawn meshes freed sooner. One load only;
+// the next normal start is back to full detail. (The game has no music to
+// leave out.)
+const crashGuard = initCrashGuard()
+const safeMode = crashGuard.safeMode
+const notice = createNotice()
+const english = () => readLanguage().startsWith('en')
 
 // Phones play in landscape. On the first touch, ask for fullscreen and lock the
 // screen to landscape where the browser allows it (fullscreen and a user gesture
@@ -30,6 +47,12 @@ if (window.matchMedia?.('(pointer: coarse)').matches) {
   )
 }
 
+// elm-explorations/webgl never frees the GPU buffers of a mesh it has drawn,
+// and the game keeps its meshes for the whole session. The build swaps in a
+// cache that frees the buffers of meshes left undrawn (webgl-buffer-cache.js,
+// webgl-kernel-patch.mjs); it has to be in place before the first canvas.
+installBufferCache(globalThis, safeMode ? { idleSweeps: 2 } : {})
+
 // Tilt steering is the shared calibrated `tilt-steer.js`: on by default on
 // phones, the player's saved choice wins (see `steer-mode.js`).
 const { ports } = bootGame({
@@ -40,6 +63,18 @@ const { ports } = bootGame({
   playerPrefix: 'Racer ',
   tiltSteer: tiltSteerOptions,
 })
+
+// Free the WebGL context of a garage or race canvas Elm has dropped
+// (webgl-release.js), so contexts do not pile up race after race.
+initWebglRelease()
+
+// A lost WebGL context (phones drop it under memory pressure or in the
+// background) is recovered by a reload once the page is shown again, at most
+// twice in five minutes (webgl-recovery.js). These only log it, for crash
+// reports. The events do not bubble, hence the capture phase.
+initWebglRecovery({ guard: crashGuard, notice, language: readLanguage })
+window.addEventListener('webglcontextlost', () => console.warn('[brick-racer] WebGL context lost'), true)
+window.addEventListener('webglcontextrestored', () => console.warn('[brick-racer] WebGL context restored'), true)
 
 // Part pictures for the car editor's dock (`Pages.Build`) and pictures of
 // whole bases and saved builds, from the same catalog the game loads its parts
@@ -66,3 +101,12 @@ try {
 }
 // After the app's first subscriptions are in place.
 setTimeout(() => ports?.buildHistoryLoaded?.send(savedBuildHistory), 0)
+
+if (safeMode) {
+  setTimeout(() => ports?.safeModeChanged?.send(true), 0)
+  notice.show(
+    english()
+      ? 'The game restarted after a crash: lighter graphics for now.'
+      : 'Peli käynnistyi uudelleen kaatumisen jälkeen: kevyempi grafiikka tällä kertaa.',
+  )
+}

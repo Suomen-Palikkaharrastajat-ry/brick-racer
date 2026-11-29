@@ -17,6 +17,9 @@ brick-built scenery, arches and debris from catalog models (`Racer.Scenery`),
 articulated brick sub-assemblies (`Render.Scene.renderSceneWithTransform`) and
 ground contact shadows.
 
+Every canvas is marked `data-webgl-release`, so `webgl-release.js` frees its
+WebGL context once Elm has dropped it from the page.
+
 -}
 
 import Array
@@ -280,6 +283,7 @@ renderGarageViewport map plinthMesh shadowMesh wheelPreviewSpin spec meshes came
          , Attr.style "width" "100%"
          , Attr.style "height" "100%"
          , Attr.style "touch-action" "pan-y"
+         , Attr.attribute "data-webgl-release" ""
          ]
             ++ attrs
         )
@@ -509,6 +513,7 @@ renderRaceViewportMulti bundle track cars props shadowMesh debris raceTimeS came
          , Attr.style "width" "100%"
          , Attr.style "height" "100%"
          , Attr.style "touch-action" "pan-y"
+         , Attr.attribute "data-webgl-release" ""
          ]
             ++ attrs
         )

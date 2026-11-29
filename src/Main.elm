@@ -50,6 +50,7 @@ import Racer.Leaderboard as Leaderboard exposing (Leaderboard)
 import Racer.Physics as Physics
 import Racer.Render as Render
 import Racer.Room as RacerRoom
+import Racer.SafeMode as SafeMode
 import Racer.Scenery as Scenery
 import Racer.TerrainMesh as TerrainMesh exposing (TrackRenderBundle)
 import Racer.TerrainShader as TerrainShader exposing (DebrisPiece, TerrainVertex)
@@ -285,6 +286,7 @@ type alias Model =
     , playerOneCar : Maybe GarageState
     , playerTwoCar : PlayerTwoCar
     , page : Page
+    , safeMode : Bool
     }
 
 
@@ -346,6 +348,7 @@ type Msg
     | BinaryHashDecoded (Maybe (List Int))
     | FileContentReceived String
     | BuildHistoryLoaded String
+    | SafeModeChanged Bool
     | FileLoadError String
     | HashChanged String
     | RequestFileUpload
@@ -562,6 +565,7 @@ init flags =
                 , playerOneCar = Nothing
                 , playerTwoCar = p2Car
                 , page = SetupPage (initGarageState initPreset lang)
+                , safeMode = False
                 }
 
         startupCmds =
@@ -1132,6 +1136,9 @@ update msg model =
 
                 _ ->
                     ( model, Cmd.none )
+
+        SafeModeChanged on ->
+            ( { model | safeMode = on }, Cmd.none )
 
         BuildHistoryLoaded json ->
             let
@@ -4295,6 +4302,7 @@ subscriptions model =
         , GamePorts.fileLoadError FileLoadError
         , GamePorts.binaryHashDecoded BinaryHashDecoded
         , Ports.buildHistoryLoaded BuildHistoryLoaded
+        , Ports.safeModeChanged SafeModeChanged
         , GamePorts.hashChanged HashChanged
         , GamePorts.tiltStatus TiltStatusChanged
         , GamePorts.tiltSteer TiltSteerChanged
@@ -4483,8 +4491,8 @@ view model =
                         race.physics
                         race.debris
                         race.camera
-                        model.viewportWidth
-                        model.viewportHeight
+                        (SafeMode.canvasSide model.safeMode model.viewportWidth)
+                        (SafeMode.canvasSide model.safeMode model.viewportHeight)
                         { language = model.language
                         , courseTitle = RI18n.mapTitle model.language race.track.config.map
                         , map = race.track.config.map

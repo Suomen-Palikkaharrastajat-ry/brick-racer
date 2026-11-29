@@ -1562,6 +1562,12 @@ topBar model =
             , Attr.style "flex" "1"
             , Attr.style "min-width" "0"
             , Attr.style "overflow-x" "auto"
+
+            -- With overflow-x auto, overflow-y would compute to auto too, and
+            -- the shared theme's `button:active { transform: translateY(1px) }`
+            -- pushes a pressed 40 px tab 1 px past this 40 px row, which
+            -- showed a vertical scrollbar while a tab was held down.
+            , Attr.style "overflow-y" "hidden"
             ]
             [ tabBtn BasesTab (RI18n.basesTab lang) FeatherIcons.truck
             , tabBtn ImportBuildTab (RI18n.openBuildTab lang) FeatherIcons.download

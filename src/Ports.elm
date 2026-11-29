@@ -4,14 +4,16 @@ port module Ports exposing
     , playSfx
     , requestModelThumbnails
     , requestThumbnails
+    , safeModeChanged
     , saveBuildHistory
     , thumbnailLoaded
     , updateAudioState
     )
 
 {-| Ports of Brick Racer whose payload is its own: the procedural Web Audio
-telemetry and one-shot sounds `audio.js` plays, and the part pictures of the
-car editor's dock. Every other port the game uses is shared by the Brick Frame
+telemetry and one-shot sounds `audio.js` plays, the part pictures of the
+car editor's dock, its saved build history and the safe mode after a crash
+(`crash-guard.js`). Every other port the game uses is shared by the Brick Frame
 games and lives in `Game.Ports`.
 -}
 
@@ -67,3 +69,11 @@ port saveBuildHistory : String -> Cmd msg
 empty string when there is none or storage is blocked).
 -}
 port buildHistoryLoaded : (String -> msg) -> Sub msg
+
+
+{-| The previous page did not end normally (iOS killed it, most likely for
+memory, and reloaded it): `main.js` sends `True` once at start-up
+(`crash-guard.js`), and this load draws the race view's canvas at a lower
+resolution (`Racer.SafeMode`).
+-}
+port safeModeChanged : (Bool -> msg) -> Sub msg
