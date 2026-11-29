@@ -43,6 +43,7 @@ import Racer.Audio as Audio
 import Racer.Camera as RacerCamera
 import Racer.Course as Course
 import Racer.Editor as Editor
+import Racer.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Racer.HUD as HUD exposing (HudAlert)
 import Racer.I18n as RI18n
 import Racer.Ingest as Ingest
@@ -161,6 +162,10 @@ type alias RaceState =
     , multiplayer : Maybe RoomState
     , roomHitCooldown : Float
     , roomEventsOut : List Encode.Value
+    , -- The race canvas's WebGL context (`Racer.GraphicsLoss`): while it is
+      -- lost the race waits, and a restored or retried context gets a fresh
+      -- canvas.
+      graphics : Graphics
     }
 
 
@@ -399,6 +404,8 @@ type Msg
     | VisibilityChanged Browser.Events.Visibility
     | WindowBlurred
     | AnimationFrame Float
+    | GraphicsLost
+    | GraphicsRestored
     | CamMouseDown Float Float
     | CamMouseMove Float Float
     | CamMouseUp
@@ -705,10 +712,71 @@ init flags =
         ( nextModel, Cmd.batch (enterCmd :: startupCmds) )
 
 
-{-| Dispatch application messages.
+{-| Dispatch application messages: `updateRace`, paused while the race canvas's WebGL context is lost
+(`Racer.GraphicsLoss`): the animation frames only time the wait, and the
+player's driving inputs are dropped, so the race stays as it was.
 -}
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
+    case ( model.page, msg ) of
+        ( RacePage race, AnimationFrame deltaMs ) ->
+            if race.graphics.lost then
+                ( { model | page = RacePage { race | graphics = GraphicsLoss.tick deltaMs race.graphics } }, Cmd.none )
+
+            else
+                updateRace msg model
+
+        ( RacePage race, _ ) ->
+            if race.graphics.lost && pausedWhileLost msg then
+                ( model, Cmd.none )
+
+            else
+                updateRace msg model
+
+        _ ->
+            updateRace msg model
+
+
+{-| The player's inputs that act on the race (keys, the touch pads,
+respawn and restart), ignored while the WebGL context is lost so the paused
+race stays as it was. Tilt steering is not paused: its readings must keep
+flowing, or a steer held at full lock would never be cleared after the
+restore. Releasing a key, leaving the race, muting and the room's own news
+still go through.
+-}
+pausedWhileLost : Msg -> Bool
+pausedWhileLost msg =
+    case msg of
+        KeyDown _ ->
+            True
+
+        TouchSteerLeft _ ->
+            True
+
+        TouchSteerRight _ ->
+            True
+
+        TouchBrake _ ->
+            True
+
+        TouchTuck _ ->
+            True
+
+        TouchDrift _ ->
+            True
+
+        RespawnCheckpoint ->
+            True
+
+        RestartRace ->
+            True
+
+        _ ->
+            False
+
+
+updateRace : Msg -> Model -> ( Model, Cmd Msg )
+updateRace msg model =
     case msg of
         NoOp ->
             ( model, Cmd.none )
@@ -1741,6 +1809,28 @@ update msg model =
 
         AnimationFrame deltaMs ->
             stepFrame deltaMs model
+
+        GraphicsLost ->
+            case model.page of
+                RacePage race ->
+                    ( { model
+                        | page = RacePage { race | graphics = GraphicsLoss.lost race.graphics }
+                        , pressedKeys = Set.empty
+                        , touch = emptyTouch
+                      }
+                    , silenceAudioCmd
+                    )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        GraphicsRestored ->
+            case model.page of
+                RacePage race ->
+                    ( { model | page = RacePage { race | graphics = GraphicsLoss.restored race.graphics } }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
 
         CamMouseDown x y ->
             updateActiveCamera (Camera.onMouseDown x y) model
@@ -3222,6 +3312,7 @@ startRaceFromDoc title doc vehicle meshes model =
             , multiplayer = model.multiplayer
             , roomHitCooldown = 0.0
             , roomEventsOut = []
+            , graphics = GraphicsLoss.init
             }
 
         nextModel =
@@ -4555,16 +4646,26 @@ view model =
                         , onCopyShareLink = CopyMultiplayerLink
                         , remoteCar = remoteCarLook model
                         }
+                        { key = GraphicsLoss.canvasKey race.graphics
+                        , canvasAttrs = Race.graphicsEvents { onLost = GraphicsLost, onRestored = GraphicsRestored }
+                        }
+
+                graphicsNotice =
+                    Race.viewGraphicsNotice model.language race.graphics BackToMenu
             in
             case race.subPhase of
                 CelebrationPhase celeb ->
                     div [ Attr.style "position" "relative", Attr.style "width" "100%", Attr.style "height" "100%", Attr.style "overflow" "hidden" ]
                         [ raceView
                         , viewCelebrationOverlay model.language celeb
+                        , graphicsNotice
                         ]
 
                 _ ->
-                    raceView
+                    div [ Attr.style "position" "relative", Attr.style "width" "100%", Attr.style "height" "100%", Attr.style "overflow" "hidden" ]
+                        [ raceView
+                        , graphicsNotice
+                        ]
 
         BuildPage build ->
             Html.map BuildMsg (Build.view build)

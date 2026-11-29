@@ -69,8 +69,10 @@ const { ports } = bootGame({
 initWebglRelease()
 
 // A lost WebGL context (phones drop it under memory pressure or in the
-// background) is recovered by a reload once the page is shown again, at most
-// twice in five minutes (webgl-recovery.js). These only log it, for crash
+// background) on the garage or the car editor is recovered by a reload once
+// the page is shown again, at most twice in five minutes (webgl-recovery.js).
+// The race view restores itself (`Racer.GraphicsLoss`: the race waits, then
+// gets a fresh canvas) and is left alone. These only log it, for crash
 // reports. The events do not bubble, hence the capture phase.
 initWebglRecovery({ guard: crashGuard, notice, language: readLanguage })
 window.addEventListener('webglcontextlost', () => console.warn('[brick-racer] WebGL context lost'), true)

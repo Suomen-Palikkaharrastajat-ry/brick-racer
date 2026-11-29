@@ -45,6 +45,9 @@ module Racer.I18n exposing
     , garageTooFewWheelsHint
     , garageWheelsLabel
     , goBanner
+    , graphicsBackToGarage
+    , graphicsFailed
+    , graphicsRestoring
     , groupDisabledLabel
     , groupLockedLabel
     , groupOpenLabel
@@ -1137,6 +1140,44 @@ exitRaceLabel lang =
 
         En ->
             "Exit"
+
+
+{-| Notice while the race waits for its lost 3D graphics (WebGL context)
+to come back.
+-}
+graphicsRestoring : Language -> String
+graphicsRestoring lang =
+    case lang of
+        Fi ->
+            "Grafiikkaa palautetaan…"
+
+        En ->
+            "Restoring graphics…"
+
+
+{-| Notice when the lost 3D graphics (WebGL context) could not be restored
+after several tries.
+-}
+graphicsFailed : Language -> String
+graphicsFailed lang =
+    case lang of
+        Fi ->
+            "Grafiikkaa ei voitu palauttaa"
+
+        En ->
+            "Graphics could not be restored"
+
+
+{-| Button under `graphicsFailed`: leave the race for the garage.
+-}
+graphicsBackToGarage : Language -> String
+graphicsBackToGarage lang =
+    case lang of
+        Fi ->
+            "Takaisin talliin"
+
+        En ->
+            "Back to the garage"
 
 
 {-| Finish overlay headline.

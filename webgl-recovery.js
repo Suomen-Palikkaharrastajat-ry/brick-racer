@@ -1,14 +1,16 @@
-// Recovery for a lost WebGL context on the game's canvases: the garage's
-// turntable, the race view and the car editor's 3D view. Phones lose the
-// context under memory pressure or when the page goes to the background.
+// Recovery for a lost WebGL context on the canvases that cannot restore
+// themselves: the garage's turntable and the car editor's 3D view. Phones
+// lose the context under memory pressure or when the page goes to the
+// background.
 // elm-explorations/webgl keeps the programs and buffers of the old context,
 // so a restored context would stay blank; the only clean way back is a fresh
 // page. The editor saves the build on every change (the build history) and
 // the page link holds the car and the map, so a reload comes back on the
-// same car and map (a race under way starts again from the garage).
+// same car and map.
 //
-// A canvas marked `data-webgl-recovery="self"` restores itself (none in this
-// game yet) and a canvas no longer on the page was lost on purpose
+// A canvas marked `data-webgl-recovery="self"` restores itself (the race
+// view: `Racer.GraphicsLoss` pauses the race and gives it a fresh canvas)
+// and a canvas no longer on the page was lost on purpose
 // (`webgl-release.js`). Both are left alone.
 //
 // A reload is only made while the page is shown, and at most

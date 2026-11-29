@@ -1,10 +1,18 @@
-module Pages.Race exposing (SplitScreenData, view)
+module Pages.Race exposing (SplitScreenData, RaceGraphics, view, graphicsEvents, viewGraphicsNotice)
 
 {-| Live downhill 3D racing viewport composition (`RacePage`).
 Supports single-player full-bleed racing, dual-player local split-screen driving
 (two players sharing one device), and online rooms. In an online room every
 player races on their own device, so their own chase view fills the whole
 screen and the other racers are cars in that view.
+
+The race view restores its own lost WebGL context (`Racer.GraphicsLoss`):
+its canvases carry `graphicsEvents` and are keyed by the canvas generation,
+and `viewGraphicsNotice` says the graphics are being restored, or offers the
+way back once they cannot be.
+
+@docs SplitScreenData, RaceGraphics, view, graphicsEvents, viewGraphicsNotice
+
 -}
 
 import DesignTokens.Colors as Brand
@@ -14,11 +22,15 @@ import Game.Multiplayer as Multiplayer exposing (RemotePlayer, Role(..), RoomSta
 import Game.MultiplayerUI as MultiplayerUI
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes as Attr
-import Html.Events exposing (onClick)
+import Html.Events exposing (on, onClick, preventDefaultOn)
+import Html.Keyed as Keyed
+import I18n exposing (Language)
 import Json.Decode as Decode
 import Math.Vector3 as Vec3 exposing (vec3)
 import Racer.Analyze exposing (CarMeshBundle)
+import Racer.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Racer.HUD as HUD exposing (HudActions, HudViewData)
+import Racer.I18n as RI18n
 import Racer.Render as Render exposing (RenderCarSlot)
 import Racer.Scenery exposing (Props)
 import Racer.TerrainMesh exposing (TrackRenderBundle)
@@ -42,6 +54,94 @@ type alias SplitScreenData =
     }
 
 
+{-| The race view's canvases: their `Html.Keyed` key (a new one makes Elm
+draw on a fresh canvas, `GraphicsLoss.canvasKey`) and their attributes
+(`graphicsEvents`).
+-}
+type alias RaceGraphics msg =
+    { key : String
+    , canvasAttrs : List (Html.Attribute msg)
+    }
+
+
+{-| Listeners on a race canvas for its WebGL context. A lost context is
+`preventDefault`ed so the browser may restore it (mobile browsers drop the
+context under memory pressure or when the tab is backgrounded). The canvas is
+marked as restoring itself, so `webgl-recovery.js` (which reloads the page
+for the other canvases) leaves it alone.
+-}
+graphicsEvents : { onLost : msg, onRestored : msg } -> List (Html.Attribute msg)
+graphicsEvents msgs =
+    [ preventDefaultOn "webglcontextlost" (onShownCanvas ( msgs.onLost, True ))
+    , on "webglcontextrestored" (onShownCanvas msgs.onRestored)
+    , Attr.attribute "data-webgl-recovery" "self"
+    ]
+
+
+{-| Only for a canvas on the page: `webgl-release.js` loses the context of
+a canvas Elm has dropped (a race left, a restored context replaced by a
+fresh canvas), and that old canvas still carries these handlers.
+-}
+onShownCanvas : a -> Decode.Decoder a
+onShownCanvas msg =
+    -- A browser without `isConnected` (none still in use) counts as shown.
+    Decode.oneOf [ Decode.at [ "target", "isConnected" ] Decode.bool, Decode.succeed True ]
+        |> Decode.andThen
+            (\shown ->
+                if shown then
+                    Decode.succeed msg
+
+                else
+                    Decode.fail "canvas no longer shown"
+            )
+
+
+{-| Over the race view while its WebGL context is lost: a notice that the
+graphics are being restored, or, once they cannot be (`GraphicsLoss.gaveUp`),
+that they could not, with a button back to the garage (`onExit`). Nothing
+while the graphics are fine.
+-}
+viewGraphicsNotice : Language -> Graphics -> msg -> Html msg
+viewGraphicsNotice lang graphics onExit =
+    if GraphicsLoss.gaveUp graphics then
+        noticeBox
+            [ span [] [ text (RI18n.graphicsFailed lang) ]
+            , button
+                [ Attr.type_ "button"
+                , onClick onExit
+                , Attr.attribute "data-testid" "graphics-exit"
+                , Tw.classes [ Tw.px Th.s4, Tw.py Th.s2, Tw.rounded_xl, Tw.border, Tw.font_bold, Tw.text_simple Th.white, Tw.pointer_events_auto ]
+                , Attr.style "background" "rgba(30, 41, 59, 0.95)"
+                , Attr.style "border-color" "rgba(148, 163, 184, 0.3)"
+                , Attr.style "cursor" "pointer"
+                ]
+                [ text (RI18n.graphicsBackToGarage lang) ]
+            ]
+
+    else if graphics.lost then
+        noticeBox [ span [] [ text (RI18n.graphicsRestoring lang) ] ]
+
+    else
+        text ""
+
+
+noticeBox : List (Html msg) -> Html msg
+noticeBox children =
+    div
+        [ Tw.classes [ Tw.absolute, Tw.z_40, Tw.flex, Tw.justify_center, Tw.pointer_events_none ]
+        , Attr.style "left" "0"
+        , Attr.style "right" "0"
+        , Attr.style "top" "40%"
+        , Attr.attribute "data-testid" "graphics-notice"
+        ]
+        [ div
+            [ Tw.classes [ Tw.flex, Tw.flex_col, Tw.items_center, Tw.gap Th.s3, Tw.px Th.s4, Tw.py Th.s3, Tw.rounded_xl, Tw.text_sm, Tw.font_bold, Tw.text_simple Th.white ]
+            , Attr.style "background" "rgba(15, 23, 42, 0.88)"
+            ]
+            children
+        ]
+
+
 {-| Render the full-viewport WebGL racing scene and overlaid HUD, with optional
 Player 2 split-screen dual viewports, or an online room's cars and room bar.
 -}
@@ -62,20 +162,21 @@ view :
     -> Maybe SplitScreenData
     -> Maybe RoomState
     -> MultiplayerActions msg
+    -> RaceGraphics msg
     -> Html msg
-view bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions maybeSplit maybeMulti multiActions =
+view bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions maybeSplit maybeMulti multiActions graphics =
     div [ Attr.class "is-racing relative w-full h-full overflow-hidden" ]
         [ case maybeMulti of
             Just room ->
-                viewRoomRace bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions
+                viewRoomRace bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions graphics
 
             Nothing ->
                 case maybeSplit of
                     Nothing ->
-                        viewSinglePlayer bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions
+                        viewSinglePlayer bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions graphics
 
                     Just p2 ->
-                        viewTwoPlayerSplitScreen bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions p2
+                        viewTwoPlayerSplitScreen bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions p2 graphics
         ]
 
 
@@ -122,8 +223,9 @@ viewRoomRace :
     -> HudActions msg
     -> RoomState
     -> MultiplayerActions msg
+    -> RaceGraphics msg
     -> Html msg
-viewRoomRace bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions =
+viewRoomRace bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions graphics =
     let
         localCar =
             { spec = spec
@@ -194,46 +296,47 @@ viewRoomRace bundle track spec meshes props shadowMesh physics debris camera wid
         racerBadges =
             Grid.selfFirst .slot room.mySlot room.players
                 |> List.map (racerBadge room)
-
-        canvasAttrs =
-            []
     in
-    div
+    Keyed.node "div"
         [ Tw.classes [ Tw.relative, Tw.w_screen, Tw.h_screen, Tw.overflow_hidden ]
         , Attr.style "background" Brand.legoBlack
         ]
-        [ Render.renderRaceViewportMulti bundle track allCars props shadowMesh debris hudData.elapsedTime camera width height canvasAttrs
-        , if portrait then
-            -- Portrait is too narrow for floating badges beside the timer and
-            -- the health bar: stack them into the HUD column instead.
-            HUD.viewHudOverlayWith
-                { belowTopBar =
-                    [ roomBar room multiActions
-                    , div [ Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.gap Th.s2, Tw.w_full ] ] racerBadges
-                    ]
-                , aboveFooter = rosterSlot room
-                }
-                hudData
-                hudActions
+        [ ( graphics.key, Render.renderRaceViewportMulti bundle track allCars props shadowMesh debris hudData.elapsedTime camera width height graphics.canvasAttrs )
+        , ( "hud"
+          , if portrait then
+                -- Portrait is too narrow for floating badges beside the timer and
+                -- the health bar: stack them into the HUD column instead.
+                HUD.viewHudOverlayWith
+                    { belowTopBar =
+                        [ roomBar room multiActions
+                        , div [ Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.gap Th.s2, Tw.w_full ] ] racerBadges
+                        ]
+                    , aboveFooter = rosterSlot room
+                    }
+                    hudData
+                    hudActions
 
-          else
-            div []
-                [ roomHeader room multiActions
-                , HUD.viewHudOverlay hudData hudActions
-                , div
-                    [ Tw.classes [ Tw.absolute, Tw.z_20, Tw.flex, Tw.flex_col, Tw.gap Th.s1_dot_5, Tw.pointer_events_none ]
-                    , Attr.style "top" "4.5rem"
-                    , Attr.style "left" "1rem"
+            else
+                div []
+                    [ roomHeader room multiActions
+                    , HUD.viewHudOverlay hudData hudActions
+                    , div
+                        [ Tw.classes [ Tw.absolute, Tw.z_20, Tw.flex, Tw.flex_col, Tw.gap Th.s1_dot_5, Tw.pointer_events_none ]
+                        , Attr.style "top" "4.5rem"
+                        , Attr.style "left" "1rem"
+                        ]
+                        racerBadges
+                    , rosterStrip room
                     ]
-                    racerBadges
-                , rosterStrip room
-                ]
-        , case room.status of
-            Countdown n ->
-                MultiplayerUI.viewCountdownOverlay { secondsRemaining = n }
+          )
+        , ( "countdown"
+          , case room.status of
+                Countdown n ->
+                    MultiplayerUI.viewCountdownOverlay { secondsRemaining = n }
 
-            _ ->
-                text ""
+                _ ->
+                    text ""
+          )
         ]
 
 
@@ -400,18 +503,15 @@ viewSinglePlayer :
     -> Int
     -> HudViewData
     -> HudActions msg
+    -> RaceGraphics msg
     -> Html msg
-viewSinglePlayer bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions =
-    let
-        canvasAttrs =
-            []
-    in
-    div
+viewSinglePlayer bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions graphics =
+    Keyed.node "div"
         [ Tw.classes [ Tw.relative, Tw.w_screen, Tw.h_screen, Tw.overflow_hidden ]
         , Attr.style "background" Brand.legoBlack
         ]
-        [ Render.renderRaceViewport bundle track spec meshes props shadowMesh physics debris hudData.elapsedTime camera width height canvasAttrs
-        , HUD.viewHudOverlay hudData hudActions
+        [ ( graphics.key, Render.renderRaceViewport bundle track spec meshes props shadowMesh physics debris hudData.elapsedTime camera width height graphics.canvasAttrs )
+        , ( "hud", HUD.viewHudOverlay hudData hudActions )
         ]
 
 
@@ -430,8 +530,9 @@ viewTwoPlayerSplitScreen :
     -> HudViewData
     -> HudActions msg
     -> SplitScreenData
+    -> RaceGraphics msg
     -> Html msg
-viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics debris p1Camera width height p1HudData hudActions p2 =
+viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics debris p1Camera width height p1HudData hudActions p2 graphics =
     let
         isWide =
             width >= height
@@ -484,6 +585,10 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
         -- (portrait), the halves are too narrow for it beside the timer and
         -- toolbar, so it goes into the HUD column under them.
         viewHalf hudData label colorStr keyStr =
+            List.indexedMap (\i child -> ( "hud-" ++ String.fromInt i, child )) <|
+                viewHalfHud hudData label colorStr keyStr
+
+        viewHalfHud hudData label colorStr keyStr =
             if isWide then
                 [ playerBadge
                     [ Tw.classes [ Tw.absolute, Tw.z_20 ]
@@ -518,7 +623,7 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
         , Attr.style "background" Brand.legoBlack
         ]
         [ -- Player 1 Viewport + HUD
-          div
+          Keyed.node "div"
             [ Tw.classes
                 ([ Tw.relative, Tw.overflow_hidden ]
                     ++ (if isWide then
@@ -530,12 +635,12 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
                 )
             , Attr.style "border-color" Brand.legoYellow
             ]
-            (Render.renderRaceViewportMulti bundle track bothCars props shadowMesh debris p1HudData.elapsedTime p1Camera p1W p1H []
+            (( graphics.key, Render.renderRaceViewportMulti bundle track bothCars props shadowMesh debris p1HudData.elapsedTime p1Camera p1W p1H graphics.canvasAttrs )
                 :: viewHalf p1HudData "PLAYER 1" "#38bdf8" "WASD"
             )
 
         -- Player 2 Viewport + HUD
-        , div
+        , Keyed.node "div"
             [ Tw.classes
                 ([ Tw.relative, Tw.overflow_hidden ]
                     ++ (if isWide then
@@ -546,7 +651,7 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
                        )
                 )
             ]
-            (Render.renderRaceViewportMulti bundle track p2FirstCars props shadowMesh debris p1HudData.elapsedTime p2.p2Camera p2W p2H []
+            (( graphics.key, Render.renderRaceViewportMulti bundle track p2FirstCars props shadowMesh debris p1HudData.elapsedTime p2.p2Camera p2W p2H graphics.canvasAttrs )
                 :: viewHalf p2.p2HudData "PLAYER 2" "#f43f5e" "ARROWS"
             )
         ]
