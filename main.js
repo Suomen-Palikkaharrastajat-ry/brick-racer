@@ -17,7 +17,7 @@ import { tiltSteerOptions } from './steer-mode.js'
 // (`Ports.safeModeChanged`) and undrawn meshes freed sooner. One load only;
 // the next normal start is back to full detail. (The game has no music to
 // leave out.)
-const crashGuard = initCrashGuard()
+const crashGuard = await initCrashGuard()
 const safeMode = crashGuard.safeMode
 const notice = createNotice()
 const english = () => readLanguage().startsWith('en')
