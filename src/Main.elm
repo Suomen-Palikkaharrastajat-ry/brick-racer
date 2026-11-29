@@ -1461,14 +1461,14 @@ update msg model =
                 RacePage race ->
                     let
                         ( nextModel, cmd ) =
-                            enterGarageFromRaceOrResults race.document race.title race.vehicle race.meshes cleanModel
+                            enterGarageFromRaceOrResults race.document race.title race.vehicle race.meshes { cleanModel | roomCodeInput = "" }
                     in
                     ( nextModel, Cmd.batch [ cmd, GamePorts.leaveMultiplayerRoom () ] )
 
                 FinishLeaderboardPage res ->
                     let
                         ( nextModel, cmd ) =
-                            enterGarageFromRaceOrResults res.document res.title res.vehicle res.meshes cleanModel
+                            enterGarageFromRaceOrResults res.document res.title res.vehicle res.meshes { cleanModel | roomCodeInput = "" }
                     in
                     ( nextModel, Cmd.batch [ cmd, GamePorts.leaveMultiplayerRoom () ] )
 
@@ -1513,32 +1513,39 @@ update msg model =
             let
                 trimmed =
                     String.trim scannedHash
+
+                lower =
+                    String.toLower trimmed
             in
-            if String.contains "room=" (String.toLower trimmed) then
-                let
-                    code =
-                        Multiplayer.roomCodeFrom trimmed
+            case RacerRoom.scannedRoomCode trimmed of
+                Just code ->
+                    let
+                        vHash =
+                            case activeDocument model.page of
+                                Just doc ->
+                                    Ingest.encodeRaceHash model.map doc
 
-                    vHash =
-                        case activeDocument model.page of
-                            Just doc ->
-                                Ingest.encodeRaceHash model.map doc
+                                Nothing ->
+                                    ""
+                    in
+                    ( { model | playerModeTab = Garage.NetworkTab, roomCodeInput = code }
+                    , GamePorts.joinMultiplayerRoom
+                        { roomId = code
+                        , name = "Racer"
+                        , vehicleHash = vHash
+                        }
+                    )
 
-                            Nothing ->
-                                ""
-                in
-                ( { model | playerModeTab = Garage.NetworkTab, roomCodeInput = code }
-                , GamePorts.joinMultiplayerRoom
-                    { roomId = code
-                    , name = "Racer"
-                    , vehicleHash = vHash
-                    }
-                )
+                Nothing ->
+                    if String.contains "room=" lower || String.contains "join=" lower then
+                        -- Another game's room link (Brick Sails, Brick Play,
+                        -- ...): not a room of this game, and not a car either.
+                        ( model, Cmd.none )
 
-            else
-                ( { model | pendingBinaryPaste = Just scannedHash }
-                , GamePorts.decodeBinaryHash scannedHash
-                )
+                    else
+                        ( { model | pendingBinaryPaste = Just scannedHash }
+                        , GamePorts.decodeBinaryHash scannedHash
+                        )
 
         QrScannerError _ ->
             ( model, Cmd.none )
@@ -1591,14 +1598,14 @@ update msg model =
                 RacePage race ->
                     let
                         ( nextModel, cmd ) =
-                            enterGarageFromRaceOrResults race.document race.title race.vehicle race.meshes cleanModel
+                            enterGarageFromRaceOrResults race.document race.title race.vehicle race.meshes { cleanModel | roomCodeInput = "" }
                     in
                     ( nextModel, Cmd.batch [ cmd, GamePorts.leaveMultiplayerRoom () ] )
 
                 FinishLeaderboardPage res ->
                     let
                         ( nextModel, cmd ) =
-                            enterGarageFromRaceOrResults res.document res.title res.vehicle res.meshes cleanModel
+                            enterGarageFromRaceOrResults res.document res.title res.vehicle res.meshes { cleanModel | roomCodeInput = "" }
                     in
                     ( nextModel, Cmd.batch [ cmd, GamePorts.leaveMultiplayerRoom () ] )
 
