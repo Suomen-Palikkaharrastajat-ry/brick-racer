@@ -46,6 +46,7 @@ import Racer.Editor as Editor
 import Racer.HUD as HUD exposing (HudAlert)
 import Racer.I18n as RI18n
 import Racer.Ingest as Ingest
+import Racer.LastBuild as LastBuild
 import Racer.Leaderboard as Leaderboard exposing (Leaderboard)
 import Racer.Physics as Physics
 import Racer.Render as Render
@@ -282,6 +283,9 @@ type alias Model =
     , selectedPresetId : Maybe String
     , savedGarage : Maybe GarageState
     , buildHistory : History
+    , -- Opened without a car in the link: drive the last used build once the
+      -- build history arrives (`Racer.LastBuild`).
+      awaitingLastBuild : Bool
     , activeSlot : Garage.PlayerSlot
     , playerOneCar : Maybe GarageState
     , playerTwoCar : PlayerTwoCar
@@ -562,6 +566,7 @@ init flags =
                 , selectedPresetId = Just initPreset.id
                 , savedGarage = Nothing
                 , buildHistory = BuildHistory.empty
+                , awaitingLastBuild = LastBuild.awaits { hash = flags.initialHash, hasBytes = bytesCandidate /= Nothing }
                 , activeSlot = Garage.SlotPlayer1
                 , playerOneCar = Nothing
                 , playerTwoCar = p2Car
@@ -1145,19 +1150,25 @@ update msg model =
             let
                 saved =
                     BuildHistory.fromJson json
-            in
-            ( { model
-                | buildHistory = saved
-                , page =
-                    case model.page of
-                        BuildPage build ->
-                            BuildPage (Build.setHistory saved build)
 
-                        other ->
-                            other
-              }
-            , Cmd.none
-            )
+                loaded =
+                    { model
+                        | buildHistory = saved
+                        , awaitingLastBuild = False
+                        , page =
+                            case model.page of
+                                BuildPage build ->
+                                    BuildPage (Build.setHistory saved build)
+
+                                other ->
+                                    other
+                    }
+            in
+            if model.awaitingLastBuild then
+                useLastBuild loaded
+
+            else
+                ( loaded, Cmd.none )
 
         FileContentReceived rawLdr ->
             case model.page of
@@ -4671,6 +4682,29 @@ buildOutcome build nextBuild buildCmd outcome model =
 
         Build.TriggerQrScanner ->
             ( { model | page = BuildPage nextBuild }, Cmd.batch [ Cmd.map BuildMsg buildCmd, GamePorts.openQrScanner () ] )
+
+
+{-| Drive the last used build (the newest saved one) when the page was opened
+without a car in its link, writing it into the URL hash. Without a saved build,
+or once the player has left the garage or joined a room, the garage stays as it
+is.
+-}
+useLastBuild : Model -> ( Model, Cmd Msg )
+useLastBuild model =
+    case ( model.page, model.multiplayer, LastBuild.pick model.buildHistory ) of
+        ( SetupPage _, Nothing, Just lastBuild ) ->
+            let
+                title =
+                    builtCarTitle model.language lastBuild.base
+            in
+            loadDocumentIntoGarage title
+                lastBuild.document
+                Nothing
+                True
+                { model | customCar = Just { title = title, document = lastBuild.document }, selectedPresetId = Nothing }
+
+        _ ->
+            ( model, Cmd.none )
 
 
 {-| Open the car editor on a build optionally standing on `base`.
