@@ -117,7 +117,7 @@ type alias Model =
     , previews : Dict String String
     , moveMode : Maybe (Set.Set Int)
     , stepSize : StepSize
-    , lastTap : Maybe Int
+    , lastTap : Maybe { at : Int, selection : Set.Set Int }
     }
 
 
@@ -937,10 +937,13 @@ updateModel msg model =
                 now =
                     Time.posixToMillis posix
 
+                selection =
+                    model.studio.selection
+
                 isSecondTap =
                     case model.lastTap of
                         Just previous ->
-                            now - previous <= doubleTapMs
+                            now - previous.at <= doubleTapMs && previous.selection == selection && not (Set.isEmpty selection)
 
                         Nothing ->
                             False
@@ -949,7 +952,7 @@ updateModel msg model =
                 ( openMoveMode { model | lastTap = Nothing }, Cmd.none, Stay )
 
             else
-                ( { model | lastTap = Just now }, Cmd.none, Stay )
+                ( { model | lastTap = Just { at = now, selection = selection } }, Cmd.none, Stay )
 
         ClockTick now ->
             ( { model | clock = Time.posixToMillis now }, Cmd.none, Stay )
@@ -1193,7 +1196,7 @@ body drags out of fine mode.
 -}
 closeMoveMode : Model -> Model
 closeMoveMode model =
-    { model | moveMode = Nothing, stepSize = Stud, studio = Core.setFineMove False model.studio }
+    { model | moveMode = Nothing, stepSize = Stud, lastTap = Nothing, studio = Core.setFineMove False model.studio }
 
 
 {-| After an update, close the movement mode when the selection is no longer
@@ -3177,8 +3180,16 @@ movementControls model =
         , Attr.style "flex-shrink" "0"
         , Attr.style "overflow-x" "auto"
         ]
-        [ moveToolBtn (tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
-        , moveToolBtn (tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
+        [ if model.width < 640 then
+            text ""
+
+          else
+            moveToolBtn (tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
+        , if model.width < 640 then
+            text ""
+
+          else
+            moveToolBtn (tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
         , move StudioShortcuts.Left (tr lang "Move left" "Siirrä vasemmalle") FeatherIcons.chevronLeft
         , move StudioShortcuts.Right (tr lang "Move right" "Siirrä oikealle") FeatherIcons.chevronRight
         , move StudioShortcuts.Away (tr lang "Move away" "Siirrä loitommas") FeatherIcons.chevronUp
@@ -3211,7 +3222,13 @@ moveToolBtn label icon maybeMsg =
          , Attr.style "height" "44px"
          , Attr.style "flex-shrink" "0"
          , Attr.style "border-radius" "10px"
-         , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
+         , Attr.style "border"
+            (if enabled then
+                "1px solid rgba(255, 255, 255, 0.25)"
+
+             else
+                "1px solid rgba(255, 255, 255, 0.08)"
+            )
          , Attr.style "background"
             (if enabled then
                 "rgba(30, 41, 59, 0.85)"
@@ -3234,6 +3251,7 @@ moveToolBtn label icon maybeMsg =
              else
                 "0.4"
             )
+         , Attr.style "touch-action" "manipulation"
          ]
             ++ (case maybeMsg of
                     Just msg ->
@@ -3295,12 +3313,16 @@ stepButton lang current size =
         , Attr.style "font-size" "15px"
         , Attr.style "font-weight" "600"
         , Attr.style "cursor" "pointer"
+        , Attr.style "touch-action" "manipulation"
         ]
-        [ text (stepLabel size) ]
+        [ text (stepLabel lang size) ]
 
 
-stepLabel : StepSize -> String
-stepLabel size =
+{-| The label on a step button: `1` for a stud, `½` for half a stud and the
+translated word for a bit.
+-}
+stepLabel : Language -> StepSize -> String
+stepLabel lang size =
     case size of
         Stud ->
             "1"
@@ -3309,7 +3331,7 @@ stepLabel size =
             "½"
 
         Bit ->
-            "Bit"
+            tr lang "Bit" "Pikku"
 
 
 stepName : Language -> StepSize -> String

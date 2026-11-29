@@ -62,6 +62,24 @@ tests base =
             \_ ->
                 (tapTwice 1000 1300 oneBrick).moveMode
                     |> Expect.equal (Just oneBrick.studio.selection)
+        , test "a double-tap on a different selection does not open the mode" <|
+            \_ ->
+                let
+                    otherId =
+                        brickIds
+                            |> List.sort
+                            |> List.filter (\id -> not (Set.member id (selectedIds oneBrick)))
+                            |> List.head
+                            |> Maybe.withDefault -1
+
+                    switched =
+                        oneBrick
+                            |> step (TapTimed (Time.millisToPosix 1000))
+                            |> step (StudioMsg (Core.Select (Set.singleton otherId)))
+                            |> step (TapTimed (Time.millisToPosix 1200))
+                in
+                switched.moveMode
+                    |> Expect.equal Nothing
         , test "two slow taps do not open the mode" <|
             \_ ->
                 (tapTwice 1000 2000 oneBrick).moveMode
@@ -128,6 +146,11 @@ moveUpBy size model =
                 |> heightOfSelected
     in
     round (before - after)
+
+
+selectedIds : Build.Model -> Set.Set Int
+selectedIds model =
+    model.studio.selection
 
 
 heightOfSelected : Build.Model -> Float
