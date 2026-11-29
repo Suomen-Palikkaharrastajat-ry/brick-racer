@@ -7,11 +7,13 @@ module Pages.Build exposing
     , document
     , history
     , init
+    , modalKeyDecoder
     , previewRequests
     , resize
     , setHistory
     , setLanguage
     , setPartCacheAndIndex
+    , setShareBase
     , subscriptions
     , update
     , view
@@ -30,6 +32,16 @@ or build replaces it, and when the player finishes. The bases drawer lists the
 saved builds under the starter bases, so a replaced build is one tap away.
 Base cards and saved builds show pictures from the shared thumbnail pipeline
 (`Game.ModelPreview`, `Ports.requestModelThumbnails`).
+
+The share dialog (`ShareTab`, a modal) shows the build's link in a read-only
+field to copy, a BrickLink Studio `.io` download (`DownloadIo`,
+`Ports.downloadStudioIo`) and the link as a QR code (`Racer.QrShare`), so the
+build moves to another device; `Main` sets the page the link opens
+(`setShareBase`). The open-build drawer reads a build from the clipboard
+(`PasteFromClipboard`, `Ports.readClipboard`) beside its text field. Modal
+dialogs are drawn by `modalFrame`: a shade over the editor that closes the
+dialog when tapped, a close (X) button, and the Escape key
+(`modalKeyDecoder`, subscribed while a dialog is open).
 
 -}
 
@@ -50,19 +62,23 @@ import LDraw.ColorData as ColorData
 import LDraw.Colors as Colors
 import LDraw.Document as Document exposing (Document)
 import LDraw.Resolve exposing (PartCache)
+import LDraw.Writer as Writer
 import Ports
 import Process
+import QRCode
 import Racer.Analyze as Analyze
 import Racer.Editor as Editor exposing (Base, PartEntry)
 import Racer.GarageFloor as GarageFloor
 import Racer.I18n as RI18n
 import Racer.Ingest as Ingest
+import Racer.QrShare as QrShare
 import Racer.Types exposing (Fix(..), PresetBuild, ValidationCode(..), ValidationIssue, ValidationSeverity(..))
 import Set
 import Studio.Colours as Colours
 import Studio.Core as Core
 import Studio.Health as Health
 import Studio.Shortcuts as StudioShortcuts exposing (TurnDirection(..))
+import Svg.Attributes
 import Task
 import Time
 import UI.PartCard as PartCard
@@ -76,6 +92,7 @@ type BuilderTab
     | AllBricksTab
     | BasesTab
     | ImportBuildTab
+    | ShareTab
     | ReviewTab
 
 
@@ -118,6 +135,12 @@ type alias Model =
     , moveMode : Maybe (Set.Set Int)
     , stepSize : StepSize
     , lastTap : Maybe { at : Int, selection : Set.Set Int }
+    , -- The share dialog (`ShareTab`): the link and QR code of the build as
+      -- it was when the dialog opened, whether the link was copied, and the
+      -- page the link opens (`setShareBase`).
+      shareQr : Maybe ( String, QrShare.QrCode )
+    , shareCopied : Bool
+    , shareBase : String
     }
 
 
@@ -163,6 +186,11 @@ type Msg
     | CatalogFilterChanged String
     | SubmitPaste
     | CopyBuildCode
+    | PasteFromClipboard
+    | ClipboardPasted String
+    | ClipboardFailed String
+    | DownloadIo
+    | CloseModal
     | RequestFileUpload
     | OpenQrScanner
     | LoadExternalDocument Document (Maybe Base)
@@ -249,6 +277,9 @@ init config maybeBase doc =
             , moveMode = Nothing
             , stepSize = Stud
             , lastTap = Nothing
+            , shareQr = Nothing
+            , shareCopied = False
+            , shareBase = QrShare.defaultShareBase
             }
 
         ( sized, sizeCmd ) =
@@ -282,6 +313,18 @@ them from localStorage).
 setHistory : History -> Model -> Model
 setHistory saved model =
     { model | history = saved }
+
+
+{-| The page the share dialog's link opens (the game's own address, from
+`Main`), unless it is unknown: then the public site.
+-}
+setShareBase : String -> Model -> Model
+setShareBase base model =
+    if String.isEmpty (String.trim base) then
+        model
+
+    else
+        { model | shareBase = base }
 
 
 {-| The build as it stands.
@@ -855,7 +898,17 @@ updateModel msg model =
                         ( model, Cmd.none )
 
                 updated =
-                    { snapshot | activeTab = nextTab, notice = Nothing }
+                    { snapshot
+                        | activeTab = nextTab
+                        , notice = Nothing
+                        , shareCopied = False
+                        , shareQr =
+                            if nextTab == ShareTab then
+                                Just (shareQrOf snapshot)
+
+                            else
+                                Nothing
+                    }
 
                 ( next, cmd ) =
                     runCore (Core.update (Core.ViewportMsg (Viewport.WindowResize model.width (canvasHeight updated)))) updated
@@ -1021,10 +1074,54 @@ updateModel msg model =
             ( { model | pasteText = textVal, pasteError = Nothing }, Cmd.none, Stay )
 
         CopyBuildCode ->
-            ( model
+            ( { model | shareCopied = model.activeTab == ShareTab }
             , GamePorts.copyShareUrl (Ingest.encodeBuildLink (Core.getDocument model.studio))
             , Stay
             )
+
+        PasteFromClipboard ->
+            ( { model | pasteError = Nothing, notice = Nothing }, Ports.readClipboard (), Stay )
+
+        ClipboardPasted raw ->
+            if String.isEmpty (String.trim raw) then
+                ( { model | pasteError = Just (RI18n.clipboardEmpty model.language) }, Cmd.none, Stay )
+
+            else
+                -- The same path as the text field: the clipboard text is put
+                -- there, so a build that cannot be read stays to be fixed.
+                importPasted { model | pasteText = raw }
+
+        ClipboardFailed reason ->
+            ( { model
+                | pasteError =
+                    Just
+                        (if reason == "unsupported" then
+                            RI18n.clipboardUnavailable model.language
+
+                         else
+                            RI18n.clipboardDenied model.language
+                        )
+              }
+            , Cmd.none
+            , Stay
+            )
+
+        DownloadIo ->
+            ( model
+            , Ports.downloadStudioIo
+                { filename = "racer-" ++ (Maybe.map .id model.base |> Maybe.withDefault "car") ++ ".io"
+                , ldrText = Writer.writeDocument (Core.getDocument model.studio)
+                }
+            , Stay
+            )
+
+        CloseModal ->
+            if model.activeTab == ShareTab then
+                -- The share tab's button again: it closes the dialog.
+                updateModel (SelectTab ShareTab) model
+
+            else
+                ( model, Cmd.none, Stay )
 
         PaletteLeft ->
             stay ( model, Cmd.none )
@@ -1036,12 +1133,7 @@ updateModel msg model =
             ( { model | catalogFilter = query }, Cmd.none, Stay )
 
         SubmitPaste ->
-            case Ingest.decodeRaceInput Nothing model.pasteText of
-                Ok decoded ->
-                    stay (replaceBuild (Editor.baseOf decoded.document) decoded.document { model | pasteText = "", pasteError = Nothing })
-
-                Err _ ->
-                    ( { model | pasteError = Just (RI18n.pasteErrorFallback model.language) }, Cmd.none, Stay )
+            importPasted model
 
         RequestFileUpload ->
             ( model, Cmd.none, TriggerFileUpload )
@@ -1060,6 +1152,49 @@ updateModel msg model =
                             Editor.baseOf doc
             in
             stay (replaceBuild newBase doc { model | pasteText = "", pasteError = Nothing })
+
+
+{-| Open the build link or LDraw text in the paste field (typed there or
+read from the clipboard), or say why it cannot be read.
+-}
+importPasted : Model -> ( Model, Cmd Msg, Outcome )
+importPasted model =
+    case Ingest.decodeRaceInput Nothing model.pasteText of
+        Ok decoded ->
+            let
+                ( next, cmd ) =
+                    replaceBuild (Editor.baseOf decoded.document) decoded.document { model | pasteText = "", pasteError = Nothing }
+            in
+            ( next, cmd, Stay )
+
+        Err _ ->
+            ( { model | pasteError = Just (RI18n.pasteErrorFallback model.language) }, Cmd.none, Stay )
+
+
+{-| The key presses a modal dialog answers: Escape closes it.
+-}
+modalKeyDecoder : Decode.Decoder Msg
+modalKeyDecoder =
+    Decode.field "key" Decode.string
+        |> Decode.andThen
+            (\key ->
+                if key == "Escape" || key == "Esc" then
+                    Decode.succeed CloseModal
+
+                else
+                    Decode.fail "not Escape"
+            )
+
+
+{-| The page link of the build on the stand and its QR code.
+-}
+shareQrOf : Model -> ( String, QrShare.QrCode )
+shareQrOf model =
+    let
+        link =
+            QrShare.shareUrl model.shareBase (Ingest.encodeBuildLink (Core.getDocument model.studio))
+    in
+    ( link, QrShare.qrCode link )
 
 
 {-| Run a studio step, unless it would split the base.
@@ -1389,6 +1524,13 @@ subscriptions model =
         , Ports.modelThumbnailLoaded ModelPreviewLoaded
         , Browser.Events.onVisibilityChange PageVisibility
         , Time.every 30000 ClockTick
+        , Ports.clipboardRead ClipboardPasted
+        , Ports.clipboardReadFailed ClipboardFailed
+        , if model.activeTab == ShareTab then
+            Browser.Events.onKeyDown modalKeyDecoder
+
+          else
+            Sub.none
         ]
 
 
@@ -1406,6 +1548,10 @@ tabDrawerHeight model tab =
 
         AllBricksTab ->
             dockHeight + drawerHeight model catalogDrawerHeight
+
+        ShareTab ->
+            -- A modal over the editor as it was: the dock stays under it.
+            dockHeight
 
         _ ->
             drawerHeight model 280
@@ -1476,6 +1622,11 @@ view model =
         , topBar model
         , noticeView model
         , bottomPanel model
+        , if model.activeTab == ShareTab then
+            viewShareModal model
+
+          else
+            text ""
         ]
 
 
@@ -1571,6 +1722,7 @@ topBar model =
             ]
             [ tabBtn BasesTab (RI18n.basesTab lang) FeatherIcons.truck
             , tabBtn ImportBuildTab (RI18n.openBuildTab lang) FeatherIcons.download
+            , tabBtn ShareTab (RI18n.shareTab lang) FeatherIcons.share2
             , tabBtn ReviewTab (RI18n.reviewTab lang) FeatherIcons.award
             ]
         , div [ Attr.style "margin-left" "auto", Attr.style "display" "flex", Attr.style "align-items" "center", Attr.style "gap" "4px" ]
@@ -1824,6 +1976,9 @@ bottomPanel model =
 
         ImportBuildTab ->
             viewImportDrawer model
+
+        ShareTab ->
+            dock model
 
         ReviewTab ->
             viewReviewDrawer model
@@ -2701,7 +2856,8 @@ viewImportDrawer model =
                 Nothing ->
                     text ""
             , div [ Attr.style "display" "flex", Attr.style "gap" "10px", Attr.style "align-items" "center", Attr.style "padding-top" "6px" ]
-                [ button
+                [ pasteClipboardButton lang
+                , button
                     [ Attr.type_ "button"
                     , onClick RequestFileUpload
                     , Attr.style "padding" "8px 14px"
@@ -2729,6 +2885,254 @@ viewImportDrawer model =
                     [ text "📷 Skannaa QR-koodi" ]
                 ]
             ]
+        ]
+
+
+{-| The open-build drawer's button that opens a build (a link or LDraw text)
+from the clipboard (`PasteFromClipboard`).
+-}
+pasteClipboardButton : Language -> Html Msg
+pasteClipboardButton lang =
+    button
+        [ Attr.type_ "button"
+        , onClick PasteFromClipboard
+        , Attr.attribute "data-testid" "paste-clipboard"
+        , Attr.attribute "aria-label" (RI18n.pasteFromClipboard lang)
+        , Attr.title (RI18n.pasteFromClipboard lang)
+        , Attr.style "padding" "8px 14px"
+        , Attr.style "border-radius" "8px"
+        , Attr.style "background" "rgba(255, 255, 255, 0.1)"
+        , Attr.style "border" "1px solid rgba(255, 255, 255, 0.2)"
+        , Attr.style "color" Brand.legoWhite
+        , Attr.style "font-size" "12px"
+        , Attr.style "font-weight" "600"
+        , Attr.style "cursor" "pointer"
+        , Attr.style "display" "inline-flex"
+        , Attr.style "align-items" "center"
+        , Attr.style "gap" "6px"
+        ]
+        [ FeatherIcons.clipboard |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []
+        , span [] [ text (RI18n.pasteFromClipboard lang) ]
+        ]
+
+
+{-| The share dialog (`ShareTab`, a modal): the build's link in a read-only
+field to copy (the same link the QR code holds and `CopyBuildCode` copies), a
+BrickLink Studio `.io` download (`DownloadIo`), and the QR code, shown from
+the start.
+-}
+viewShareModal : Model -> Html Msg
+viewShareModal model =
+    let
+        lang =
+            model.language
+
+        ( link, code ) =
+            case model.shareQr of
+                Just shown ->
+                    shown
+
+                Nothing ->
+                    shareQrOf model
+
+        secondary =
+            [ Attr.type_ "button"
+            , Attr.style "padding" "6px 12px"
+            , Attr.style "border-radius" "8px"
+            , Attr.style "background" "rgba(15, 23, 42, 0.8)"
+            , Attr.style "color" Brand.legoWhite
+            , Attr.style "font-weight" "700"
+            , Attr.style "font-size" "12px"
+            , Attr.style "cursor" "pointer"
+            , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
+            , Attr.style "touch-action" "manipulation"
+            ]
+    in
+    modalFrame
+        { testId = "share-dialog"
+        , title = RI18n.shareDialogTitle lang
+        , closeLabel = RI18n.closeDialog lang
+        , onClose = CloseModal
+        }
+        [ div [ Attr.style "display" "flex", Attr.style "flex-wrap" "wrap", Attr.style "gap" "16px", Attr.style "align-items" "flex-start", Attr.style "justify-content" "center" ]
+            [ div [ Attr.style "display" "flex", Attr.style "flex-direction" "column", Attr.style "gap" "8px", Attr.style "flex" "1 1 240px", Attr.style "min-width" "0" ]
+                [ span [ Attr.style "font-size" "12px", Attr.style "font-weight" "700", Attr.style "color" "#cbd5e1" ]
+                    [ text (RI18n.shareCodeLabel lang) ]
+                , textarea
+                    [ Attr.attribute "data-testid" "share-code"
+                    , Attr.readonly True
+                    , Attr.rows 3
+                    , Attr.value link
+                    , Attr.attribute "aria-label" (RI18n.shareCodeLabel lang)
+                    , Attr.attribute "spellcheck" "false"
+                    , Attr.style "box-sizing" "border-box"
+                    , Attr.style "width" "100%"
+                    , Attr.style "padding" "8px"
+                    , Attr.style "border-radius" "8px"
+                    , Attr.style "background" "rgba(15, 23, 42, 0.8)"
+                    , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
+                    , Attr.style "color" Brand.legoWhite
+                    , Attr.style "font-family" "monospace"
+                    , Attr.style "font-size" "12px"
+                    , Attr.style "line-height" "1.4"
+                    , Attr.style "word-break" "break-all"
+                    , Attr.style "resize" "none"
+                    , Attr.style "user-select" "text"
+                    , Attr.style "-webkit-user-select" "text"
+                    ]
+                    []
+                , div [ Attr.style "display" "flex", Attr.style "flex-wrap" "wrap", Attr.style "align-items" "center", Attr.style "gap" "8px" ]
+                    [ button
+                        (Attr.attribute "data-testid" "share-copy" :: onClick CopyBuildCode :: secondary)
+                        [ text (RI18n.copyShareLink lang) ]
+                    , if model.shareCopied then
+                        span [ Attr.attribute "data-testid" "share-copied", Attr.attribute "role" "status", Attr.style "font-size" "12px", Attr.style "color" "#86efac" ]
+                            [ text (RI18n.shareCopied lang) ]
+
+                      else
+                        text ""
+                    ]
+                , button
+                    (Attr.attribute "data-testid" "share-download-io"
+                        :: onClick DownloadIo
+                        :: Attr.style "display" "inline-flex"
+                        :: Attr.style "align-items" "center"
+                        :: Attr.style "gap" "6px"
+                        :: Attr.style "align-self" "flex-start"
+                        :: secondary
+                    )
+                    [ FeatherIcons.download |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []
+                    , span [] [ text (RI18n.shareDownloadIo lang) ]
+                    ]
+                ]
+            , shareQrView model code
+            ]
+        ]
+
+
+{-| The build's QR code with its caption, or, for a build too big for a QR
+code, a note to copy the link instead. The code is as big as fits the share
+dialog, at most 320 px, on white with a quiet zone (`QRCode.toSvg`).
+-}
+shareQrView : Model -> QrShare.QrCode -> Html Msg
+shareQrView model code =
+    case code of
+        QrShare.QrReady qr ->
+            let
+                size =
+                    clamp 120 320 (min (model.width - 72) (model.height - 140))
+            in
+            div
+                [ Attr.attribute "data-testid" "share-qr"
+                , Attr.style "display" "flex"
+                , Attr.style "flex-direction" "column"
+                , Attr.style "align-items" "center"
+                , Attr.style "gap" "6px"
+                , Attr.style "max-width" "100%"
+                ]
+                [ div
+                    [ Attr.attribute "data-testid" "share-qr-code"
+                    , Attr.style "width" (px size)
+                    , Attr.style "max-width" "100%"
+                    , Attr.style "aspect-ratio" "1 / 1"
+                    , Attr.style "box-sizing" "border-box"
+                    , Attr.style "padding" "6px"
+                    , Attr.style "border-radius" "8px"
+                    , Attr.style "background" "#ffffff"
+                    ]
+                    [ QRCode.toSvg [ Svg.Attributes.width "100%", Svg.Attributes.height "100%" ] qr ]
+                , div
+                    [ Attr.attribute "data-testid" "share-qr-caption"
+                    , Attr.style "font-size" "12px"
+                    , Attr.style "color" "#cbd5e1"
+                    , Attr.style "text-align" "center"
+                    ]
+                    [ text (RI18n.qrShareCaption model.language) ]
+                ]
+
+        QrShare.TooLong length ->
+            div
+                [ Attr.attribute "data-testid" "share-qr-too-large"
+                , Attr.attribute "role" "status"
+                , Attr.style "font-size" "12px"
+                , Attr.style "color" "#fbbf24"
+                ]
+                [ text (RI18n.qrTooLarge model.language length QrShare.maxQrLength) ]
+
+
+{-| The frame of every modal dialog of the editor: a translucent shade over
+the whole editor that takes every tap outside the dialog (a tap on it closes
+the dialog), and the dialog with its title and a close (X) button at the top
+right. The Escape key is subscribed to separately (`modalKeyDecoder`).
+-}
+modalFrame : { testId : String, title : String, closeLabel : String, onClose : msg } -> List (Html msg) -> Html msg
+modalFrame config body =
+    div
+        [ Attr.attribute "data-testid" "modal-layer"
+        , Attr.style "position" "fixed"
+        , Attr.style "inset" "0"
+        , Attr.style "z-index" "60"
+        , Attr.style "display" "flex"
+        , Attr.style "align-items" "center"
+        , Attr.style "justify-content" "center"
+        , Attr.style "box-sizing" "border-box"
+        , Attr.style "padding" "max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left))"
+        ]
+        [ div
+            [ Attr.attribute "data-testid" "modal-backdrop"
+            , Attr.attribute "aria-hidden" "true"
+            , onClick config.onClose
+            , Attr.style "position" "absolute"
+            , Attr.style "inset" "0"
+            , Attr.style "background" "rgba(2, 6, 23, 0.66)"
+            , Attr.style "touch-action" "none"
+            ]
+            []
+        , div
+            [ Attr.attribute "data-testid" config.testId
+            , Attr.attribute "role" "dialog"
+            , Attr.attribute "aria-modal" "true"
+            , Attr.attribute "aria-label" config.title
+            , Attr.style "position" "relative"
+            , Attr.style "width" "100%"
+            , Attr.style "max-width" "680px"
+            , Attr.style "max-height" "100%"
+            , Attr.style "overflow-y" "auto"
+            , Attr.style "box-sizing" "border-box"
+            , Attr.style "padding" "12px 16px 16px"
+            , Attr.style "border-radius" "16px"
+            , Attr.style "background" "rgba(13, 23, 34, 0.98)"
+            , Attr.style "border" "1px solid rgba(255, 255, 255, 0.15)"
+            , Attr.style "box-shadow" "0 20px 48px rgba(0, 0, 0, 0.55)"
+            , Attr.style "color" "#f8fafc"
+            , Attr.style "user-select" "text"
+            , Attr.style "-webkit-user-select" "text"
+            ]
+            (div [ Attr.style "display" "flex", Attr.style "align-items" "center", Attr.style "justify-content" "space-between", Attr.style "gap" "8px", Attr.style "margin-bottom" "12px" ]
+                [ h3 [ Attr.style "font-size" "14px", Attr.style "font-weight" "800", Attr.style "color" Brand.legoYellow, Attr.style "text-transform" "uppercase", Attr.style "margin" "0" ]
+                    [ text config.title ]
+                , button
+                    [ Attr.type_ "button"
+                    , onClick config.onClose
+                    , Attr.attribute "data-testid" "modal-close"
+                    , Attr.attribute "aria-label" config.closeLabel
+                    , Attr.title config.closeLabel
+                    , Attr.style "width" "36px"
+                    , Attr.style "height" "36px"
+                    , Attr.style "flex-shrink" "0"
+                    , Attr.style "display" "flex"
+                    , Attr.style "align-items" "center"
+                    , Attr.style "justify-content" "center"
+                    , Attr.style "border-radius" "50%"
+                    , Attr.style "border" "1px solid rgba(148, 163, 184, 0.4)"
+                    , Attr.style "background" "rgba(15, 23, 42, 0.85)"
+                    , Attr.style "color" Brand.legoWhite
+                    , Attr.style "cursor" "pointer"
+                    ]
+                    [ FeatherIcons.x |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [] ]
+                ]
+                :: body
+            )
         ]
 
 

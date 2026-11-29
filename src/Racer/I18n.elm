@@ -19,9 +19,14 @@ module Racer.I18n exposing
     , carsAndBasesTab
     , changeCarLabel
     , checkpointBanner
+    , clipboardDenied
+    , clipboardEmpty
+    , clipboardUnavailable
+    , closeDialog
     , copyBuildCodeButton
     , copyRoomLinkButton
     , copySeedLabel
+    , copyShareLink
     , coursesHeading
     , crashHeadline
     , crashReasonText
@@ -80,8 +85,11 @@ module Racer.I18n exposing
     , openBuilderSubtext
     , pasteButtonLabel
     , pasteErrorFallback
+    , pasteFromClipboard
     , pastePlaceholder
     , playerOptionsHeading
+    , qrShareCaption
+    , qrTooLarge
     , raceAgainButton
     , raceAnywayButton
     , randomWorldLabel
@@ -95,7 +103,12 @@ module Racer.I18n exposing
     , scanQrLabel
     , seasonName
     , seedLabel
+    , shareCodeLabel
+    , shareCopied
+    , shareDialogTitle
+    , shareDownloadIo
     , shareRaceUrlButton
+    , shareTab
     , shareUrlCopiedNotice
     , singlePlayerModeLabel
     , smashBanner
@@ -1875,3 +1888,160 @@ baseLockCaption lang =
 
         En ->
             "Base"
+
+
+{-| Builder tab that opens the share dialog.
+-}
+shareTab : Language -> String
+shareTab lang =
+    case lang of
+        Fi ->
+            "Jaa"
+
+        En ->
+            "Share"
+
+
+{-| Title of the car editor's share dialog.
+-}
+shareDialogTitle : Language -> String
+shareDialogTitle lang =
+    case lang of
+        Fi ->
+            "Jaa auto"
+
+        En ->
+            "Share your car"
+
+
+{-| Label of a dialog's close (X) button.
+-}
+closeDialog : Language -> String
+closeDialog lang =
+    case lang of
+        Fi ->
+            "Sulje"
+
+        En ->
+            "Close"
+
+
+{-| Label of the share dialog's read-only build link.
+-}
+shareCodeLabel : Language -> String
+shareCodeLabel lang =
+    case lang of
+        Fi ->
+            "Auton rakennuslinkki"
+
+        En ->
+            "The car's build link"
+
+
+{-| Share dialog button that copies the build link.
+-}
+copyShareLink : Language -> String
+copyShareLink lang =
+    case lang of
+        Fi ->
+            "Kopioi linkki"
+
+        En ->
+            "Copy link"
+
+
+{-| Status after the share dialog copied the build link.
+-}
+shareCopied : Language -> String
+shareCopied lang =
+    case lang of
+        Fi ->
+            "Linkki kopioitu leikepöydälle"
+
+        En ->
+            "Link copied to the clipboard"
+
+
+{-| Share dialog button that downloads the build as a BrickLink Studio file.
+-}
+shareDownloadIo : Language -> String
+shareDownloadIo lang =
+    case lang of
+        Fi ->
+            "Lataa BrickLink Studio -tiedostona (.io)"
+
+        En ->
+            "Download as a BrickLink Studio file (.io)"
+
+
+{-| Caption under the share dialog's QR code.
+-}
+qrShareCaption : Language -> String
+qrShareCaption lang =
+    case lang of
+        Fi ->
+            "Skannaa puhelimella ja jatka rakentamista siellä."
+
+        En ->
+            "Scan with your phone to keep building there."
+
+
+{-| Open-build drawer button that opens a build from the clipboard.
+-}
+pasteFromClipboard : Language -> String
+pasteFromClipboard lang =
+    case lang of
+        Fi ->
+            "Liitä leikepöydältä"
+
+        En ->
+            "Paste from the clipboard"
+
+
+{-| Paste error when the clipboard holds no text.
+-}
+clipboardEmpty : Language -> String
+clipboardEmpty lang =
+    case lang of
+        Fi ->
+            "Leikepöydällä ei ole tekstiä."
+
+        En ->
+            "The clipboard holds no text."
+
+
+{-| Paste error when the browser has no clipboard API.
+-}
+clipboardUnavailable : Language -> String
+clipboardUnavailable lang =
+    case lang of
+        Fi ->
+            "Leikepöytää ei voi lukea tässä selaimessa. Liitä linkki tekstikenttään."
+
+        En ->
+            "This browser cannot read the clipboard. Paste the link into the text field."
+
+
+{-| Paste error when reading the clipboard was refused.
+-}
+clipboardDenied : Language -> String
+clipboardDenied lang =
+    case lang of
+        Fi ->
+            "Leikepöydän lukeminen estettiin. Salli leikepöytä selaimen asetuksista tai liitä linkki tekstikenttään."
+
+        En ->
+            "Reading the clipboard was blocked. Allow clipboard access in the browser settings or paste the link into the text field."
+
+
+{-| Share dialog note for a build too big for a QR code: its link's
+`length` and the `limit` (`Racer.QrShare.maxQrLength`).
+-}
+qrTooLarge : Language -> Int -> Int -> String
+qrTooLarge lang length limit =
+    case lang of
+        Fi ->
+            "Auto on liian iso QR-koodiksi (linkissä " ++ String.fromInt length ++ " merkkiä, enintään " ++ String.fromInt limit ++ "). Kopioi linkki ja avaa se puhelimella."
+
+        En ->
+            "This car is too big for a QR code (its link has " ++ String.fromInt length ++ " characters, at most " ++ String.fromInt limit ++ "). Copy the link and open it on your phone."

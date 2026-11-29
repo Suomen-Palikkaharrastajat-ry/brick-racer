@@ -4824,7 +4824,7 @@ openBuilder maybeBase doc model =
                 }
                 maybeBase
                 doc
-                |> Tuple.mapFirst (Build.setPartCacheAndIndex model.partCache model.partIndex >> Build.setHistory model.buildHistory)
+                |> Tuple.mapFirst (Build.setPartCacheAndIndex model.partCache model.partIndex >> Build.setHistory model.buildHistory >> Build.setShareBase model.baseUrl)
 
         hashCmd =
             GamePorts.setUrlHash (Ingest.encodeGarageHash model.map doc)

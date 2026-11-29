@@ -1,4 +1,5 @@
 import './main.css'
+import { zipSync, strToU8 } from 'fflate'
 import { bootGame } from './vendor/packages/brick-frame-game/runtime/game-boot.js'
 import { readLanguage } from './vendor/packages/brick-frame-game/runtime/language.js'
 import { initGameThumbnails } from './thumbnails.js'
@@ -55,7 +56,7 @@ installBufferCache(globalThis, safeMode ? { idleSweeps: 2 } : {})
 
 // Tilt steering is the shared calibrated `tilt-steer.js`: on by default on
 // phones, the player's saved choice wins (see `steer-mode.js`).
-const { ports } = bootGame({
+const { ports, qrScanner } = bootGame({
   elm: Elm.Main,
   env: import.meta.env,
   storagePrefix: 'racer',
@@ -107,6 +108,54 @@ try {
 }
 // After the app's first subscriptions are in place.
 setTimeout(() => ports?.buildHistoryLoaded?.send(savedBuildHistory), 0)
+
+// The car editor's paste button: read a shared build (a link or LDraw text)
+// from the clipboard. The browser may refuse (no permission, no API, an
+// insecure page); the editor then says so and the text field still works.
+ports?.readClipboard?.subscribe(async () => {
+  if (!navigator.clipboard?.readText) {
+    ports?.clipboardReadFailed?.send('unsupported')
+    return
+  }
+  try {
+    const text = await navigator.clipboard.readText()
+    ports?.clipboardRead?.send(String(text ?? ''))
+  } catch (err) {
+    ports?.clipboardReadFailed?.send(err?.name === 'NotAllowedError' ? 'denied' : 'failed')
+  }
+})
+
+// The share dialog's BrickLink Studio download: a .io archive holding the
+// build as model.ldr (the same archive Brick Play downloads).
+ports?.downloadStudioIo?.subscribe(({ filename, ldrText }) => {
+  const zipData = zipSync({ 'model.ldr': strToU8(String(ldrText ?? '')) })
+  const blob = new Blob([zipData], { type: 'application/octet-stream' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename || 'car.io'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+})
+
+// Escape closes the camera's QR scanner (the shared runtime's overlay has its
+// own close button and backdrop, but no key). It is caught before the
+// editor's own Escape, which would otherwise also act under the scanner.
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape') return
+    const scanner = document.getElementById('brick-qr-scanner-modal')
+    if (scanner && scanner.style.display !== 'none') {
+      event.stopImmediatePropagation()
+      event.preventDefault()
+      qrScanner?.close()
+    }
+  },
+  true,
+)
 
 if (safeMode) {
   setTimeout(() => ports?.safeModeChanged?.send(true), 0)

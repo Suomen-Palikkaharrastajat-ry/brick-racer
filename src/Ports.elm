@@ -1,7 +1,11 @@
 port module Ports exposing
     ( buildHistoryLoaded
+    , clipboardRead
+    , clipboardReadFailed
+    , downloadStudioIo
     , modelThumbnailLoaded
     , playSfx
+    , readClipboard
     , requestModelThumbnails
     , requestThumbnails
     , safeModeChanged
@@ -13,7 +17,8 @@ port module Ports exposing
 
 {-| Ports of Brick Racer whose payload is its own: the procedural Web Audio
 telemetry and one-shot sounds `audio.js` plays, the part pictures of the
-car editor's dock, its saved build history, the safe mode after a crash
+car editor's dock, its saved build history, reading a shared build from the
+clipboard and downloading the build as a BrickLink Studio file, the safe mode after a crash
 (`crash-guard.js`) and the window losing focus. Every other port the game uses is shared by the Brick Frame
 games and lives in `Game.Ports`.
 -}
@@ -84,3 +89,28 @@ port safeModeChanged : (Bool -> msg) -> Sub msg
 keys held then go elsewhere, so the race lets go of its held controls.
 -}
 port windowBlurred : (() -> msg) -> Sub msg
+
+
+{-| Read the text on the clipboard (`navigator.clipboard.readText` in
+`main.js`), for the car editor's paste button. The answer comes back as
+`clipboardRead` or `clipboardReadFailed`.
+-}
+port readClipboard : () -> Cmd msg
+
+
+{-| The text read from the clipboard.
+-}
+port clipboardRead : (String -> msg) -> Sub msg
+
+
+{-| The clipboard could not be read: `"denied"` (the browser or the player
+refused the permission), `"unsupported"` (no clipboard API) or `"failed"`.
+-}
+port clipboardReadFailed : (String -> msg) -> Sub msg
+
+
+{-| Download the build as a BrickLink Studio `.io` archive: `main.js` zips the
+LDraw text as its `model.ldr` (as Brick Play does) and hands the browser the
+file.
+-}
+port downloadStudioIo : { filename : String, ldrText : String } -> Cmd msg
