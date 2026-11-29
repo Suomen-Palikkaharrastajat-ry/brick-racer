@@ -3,6 +3,7 @@ module Pages.Build exposing
     , Model
     , Msg(..)
     , Outcome(..)
+    , StepSize(..)
     , document
     , history
     , init
@@ -61,7 +62,7 @@ import Set
 import Studio.Colours as Colours
 import Studio.Core as Core
 import Studio.Health as Health
-import Studio.Shortcuts exposing (TurnDirection(..))
+import Studio.Shortcuts as StudioShortcuts exposing (TurnDirection(..))
 import Task
 import Time
 import UI.PartCard as PartCard
@@ -114,7 +115,20 @@ type alias Model =
     , revision : Int
     , savedCode : String
     , previews : Dict String String
+    , moveMode : Maybe (Set.Set Int)
+    , stepSize : StepSize
+    , lastTap : Maybe Int
     }
+
+
+{-| The step of the movement mode's moves, the same control as Brick Play's
+move step: `Stud` (20 LDU sideways, 24 LDU up or down), `HalfStud` (10 LDU
+sideways, 8 LDU up or down) and `Bit` (1 LDU, fine mode).
+-}
+type StepSize
+    = Stud
+    | HalfStud
+    | Bit
 
 
 {-| Editor messages.
@@ -157,6 +171,11 @@ type Msg
     | PageVisibility Browser.Events.Visibility
     | RestoreBuild BuildHistory.Entry
     | ModelPreviewLoaded { key : String, url : String }
+    | OpenMoveMode
+    | CloseMoveMode
+    | MoveSelected StudioShortcuts.NudgeDirection
+    | SetStepSize StepSize
+    | TapTimed Time.Posix
 
 
 {-| What the editor asks `Main` to do after an update.
@@ -227,6 +246,9 @@ init config maybeBase doc =
             , revision = 0
             , savedCode = ""
             , previews = Dict.empty
+            , moveMode = Nothing
+            , stepSize = Stud
+            , lastTap = Nothing
             }
 
         ( sized, sizeCmd ) =
@@ -383,7 +405,7 @@ update msg model =
                 )
 
         ( saved, saveCmd ) =
-            scheduleAutoSave model next
+            scheduleAutoSave model (keepMoveMode model next)
     in
     if saved.activeTab /= model.activeTab then
         -- Any change of drawer changes the canvas height, so resize it here.
@@ -600,7 +622,20 @@ updateModel msg model =
     in
     case msg of
         StudioMsg studioMsg ->
-            stay (runCore (Core.update studioMsg) model)
+            let
+                ( next, cmd, events ) =
+                    runCoreEvents (Core.update studioMsg) model
+            in
+            if List.any isDoubleClick events then
+                stay ( openMoveMode next, cmd )
+
+            else if List.any isTap events then
+                -- A touch tap: the time decides whether it is the second tap of
+                -- a double-tap (`TapTimed`).
+                ( next, Cmd.batch [ cmd, Task.perform TapTimed Time.now ], Stay )
+
+            else
+                stay ( next, cmd )
 
         PickColour code ->
             let
@@ -877,6 +912,45 @@ updateModel msg model =
                         in
                         ( { model | history = pruned }, Ports.saveBuildHistory (BuildHistory.toJson pruned), Stay )
 
+        OpenMoveMode ->
+            ( openMoveMode model, Cmd.none, Stay )
+
+        CloseMoveMode ->
+            ( closeMoveMode model, Cmd.none, Stay )
+
+        MoveSelected direction ->
+            if model.moveMode /= Nothing && canMove model then
+                stay (runCore (withoutLockedBase model (moveSelected model.stepSize direction)) model)
+
+            else
+                ( model, Cmd.none, Stay )
+
+        SetStepSize size ->
+            if model.moveMode /= Nothing then
+                ( { model | stepSize = size, studio = Core.setFineMove (size == Bit) model.studio }, Cmd.none, Stay )
+
+            else
+                ( model, Cmd.none, Stay )
+
+        TapTimed posix ->
+            let
+                now =
+                    Time.posixToMillis posix
+
+                isSecondTap =
+                    case model.lastTap of
+                        Just previous ->
+                            now - previous <= doubleTapMs
+
+                        Nothing ->
+                            False
+            in
+            if isSecondTap then
+                ( openMoveMode { model | lastTap = Nothing }, Cmd.none, Stay )
+
+            else
+                ( { model | lastTap = Just now }, Cmd.none, Stay )
+
         ClockTick now ->
             ( { model | clock = Time.posixToMillis now }, Cmd.none, Stay )
 
@@ -990,6 +1064,18 @@ updateModel msg model =
 runCore : (Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )) -> Model -> ( Model, Cmd Msg )
 runCore step model =
     let
+        ( next, cmd, _ ) =
+            runCoreEvents step model
+    in
+    ( next, cmd )
+
+
+{-| `runCore`, also returning the events the studio raised (taps and
+double-clicks on the canvas, for the movement mode).
+-}
+runCoreEvents : (Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )) -> Model -> ( Model, Cmd Msg, List Core.Event )
+runCoreEvents step model =
+    let
         ( studio, cmd, events ) =
             step model.studio
 
@@ -1008,10 +1094,42 @@ runCore step model =
     if isAllowed then
         ( { model | studio = studio }
         , Cmd.batch (Cmd.map StudioMsg cmd :: List.map eventCmd events)
+        , events
         )
 
     else
-        ( { model | notice = Just (keepBaseText model.language) }, Cmd.none )
+        ( { model | notice = Just (keepBaseText model.language) }, Cmd.none, [] )
+
+
+{-| Whether a studio event is a double-click on the canvas.
+-}
+isDoubleClick : Core.Event -> Bool
+isDoubleClick event =
+    case event of
+        Core.DoubleClickedAt _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether a studio event is a one-finger tap on the canvas.
+-}
+isTap : Core.Event -> Bool
+isTap event =
+    case event of
+        Core.TappedAt _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The longest gap, in ms, between two taps that makes a double-tap.
+-}
+doubleTapMs : Int
+doubleTapMs =
+    400
 
 
 eventCmd : Core.Event -> Cmd Msg
@@ -1045,6 +1163,138 @@ selectPlacements ids model =
                 |> Set.fromList
     in
     runCore (Core.update (Core.Select selection)) model
+
+
+{-| Open the movement mode on the selection, when the selection holds a part it
+may move (a double-tap or double-click on a brick).
+-}
+openMoveMode : Model -> Model
+openMoveMode model =
+    if canMove model then
+        { model | moveMode = Just model.studio.selection }
+
+    else
+        model
+
+
+{-| Whether the selection holds a part the movement mode may move: one that is
+not glued and not the locked starter base.
+-}
+canMove : Model -> Bool
+canMove model =
+    Core.selectionMovable model.studio
+        && (Core.getPlacements model.studio
+                |> List.any (\p -> Set.member p.id model.studio.selection && not (isLockedBase model p))
+           )
+
+
+{-| Close the movement mode: back to the normal toolbar, the `Stud` step, and
+body drags out of fine mode.
+-}
+closeMoveMode : Model -> Model
+closeMoveMode model =
+    { model | moveMode = Nothing, stepSize = Stud, studio = Core.setFineMove False model.studio }
+
+
+{-| After an update, close the movement mode when the selection is no longer
+the one it opened on, or when another drawer opened (`before` is the model
+before the update).
+-}
+keepMoveMode : Model -> Model -> Model
+keepMoveMode before after =
+    case after.moveMode of
+        Just opened ->
+            if after.studio.selection /= opened || (after.activeTab /= before.activeTab && after.activeTab /= BuildBricksTab) then
+                closeMoveMode after
+
+            else
+                after
+
+        Nothing ->
+            after
+
+
+{-| Run `step` on the selection without the locked starter base, then select
+everything that was selected again, so a movement-mode move leaves the base
+where it is (the base is one piece, so `runCore` alone would let it move).
+-}
+withoutLockedBase : Model -> (Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )) -> Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )
+withoutLockedBase model step studio =
+    let
+        selection =
+            studio.selection
+
+        lockedIds =
+            Core.getPlacements studio
+                |> List.filter (isLockedBase model)
+                |> List.map .id
+                |> Set.fromList
+
+        movable =
+            Set.diff selection lockedIds
+    in
+    if movable == selection then
+        step studio
+
+    else
+        let
+            ( narrowed, cmd1, events1 ) =
+                Core.update (Core.Select movable) studio
+
+            ( moved, cmd2, events2 ) =
+                step narrowed
+
+            ( restored, cmd3, events3 ) =
+                Core.update (Core.Select selection) moved
+        in
+        ( restored, Cmd.batch [ cmd1, cmd2, cmd3 ], events1 ++ events2 ++ events3 )
+
+
+{-| The builder's own move steps (keys, Raise, Lower and the drag grid).
+-}
+builderNudgeSteps : { horizontal : Float, vertical : Float }
+builderNudgeSteps =
+    { horizontal = 20, vertical = 8 }
+
+
+{-| The distances of a movement-mode step (Brick Play's `Step.steps`).
+-}
+stepDistances : StepSize -> { horizontal : Float, vertical : Float }
+stepDistances size =
+    case size of
+        Stud ->
+            { horizontal = 20, vertical = 24 }
+
+        HalfStud ->
+            { horizontal = 10, vertical = 8 }
+
+        Bit ->
+            { horizontal = 1, vertical = 1 }
+
+
+{-| Move the selection one `size` step in `direction` (up and down as the Raise
+and Lower buttons do), one history entry. The step is set only for this move,
+so the builder's keys and drags keep `builderNudgeSteps`; `Bit` moves through
+fine mode, which `SetStepSize` switched on.
+-}
+moveSelected : StepSize -> StudioShortcuts.NudgeDirection -> Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )
+moveSelected size direction studio =
+    let
+        move =
+            case direction of
+                StudioShortcuts.Up ->
+                    Core.raiseSelected
+
+                StudioShortcuts.Down ->
+                    Core.lowerSelected
+
+                _ ->
+                    Core.update (Core.NudgeSelection (StudioShortcuts.Nudge { direction = direction, fine = False }))
+
+        ( moved, cmd, events ) =
+            move (Core.setNudgeSteps (stepDistances size) studio)
+    in
+    ( Core.setNudgeSteps builderNudgeSteps moved, cmd, events )
 
 
 {-| Whether `placement` is the locked starter base.
@@ -1722,8 +1972,20 @@ paletteRow model =
         ]
 
 
+{-| The toolbar above the palette: the part tools, or the movement tools while
+the movement mode is open.
+-}
 modelingControls : Model -> Html Msg
 modelingControls model =
+    if model.moveMode /= Nothing then
+        movementControls model
+
+    else
+        partControls model
+
+
+partControls : Model -> Html Msg
+partControls model =
     let
         lang =
             model.language
@@ -2886,6 +3148,194 @@ buttonStyle enabled =
         )
     , Attr.style "touch-action" "manipulation"
     ]
+
+
+{-| The toolbar above the palette while the movement mode is open: undo and
+redo, the six moves (left, right, away, toward, up, down), the step control and
+Done. The row scrolls sideways on narrow screens.
+-}
+movementControls : Model -> Html Msg
+movementControls model =
+    let
+        lang =
+            model.language
+
+        movable =
+            canMove model
+
+        move direction label icon =
+            moveToolBtn label icon (enabledIf movable (MoveSelected direction))
+    in
+    div
+        [ Attr.attribute "data-testid" "movement-toolbar"
+        , Attr.attribute "role" "toolbar"
+        , Attr.attribute "aria-label" (tr lang "Movement tools" "Siirtotyökalut")
+        , Attr.style "display" "flex"
+        , Attr.style "align-items" "center"
+        , Attr.style "justify-content" "safe center"
+        , Attr.style "gap" "6px"
+        , Attr.style "flex-shrink" "0"
+        , Attr.style "overflow-x" "auto"
+        ]
+        [ moveToolBtn (tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
+        , moveToolBtn (tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
+        , move StudioShortcuts.Left (tr lang "Move left" "Siirrä vasemmalle") FeatherIcons.chevronLeft
+        , move StudioShortcuts.Right (tr lang "Move right" "Siirrä oikealle") FeatherIcons.chevronRight
+        , move StudioShortcuts.Away (tr lang "Move away" "Siirrä loitommas") FeatherIcons.chevronUp
+        , move StudioShortcuts.Toward (tr lang "Move toward" "Siirrä lähemmäs") FeatherIcons.chevronDown
+        , move StudioShortcuts.Up (tr lang "Move up" "Siirrä ylös") FeatherIcons.arrowUp
+        , move StudioShortcuts.Down (tr lang "Move down" "Siirrä alas") FeatherIcons.arrowDown
+        , stepToggle model
+        , moveToolBtn (tr lang "Done" "Valmis") FeatherIcons.check (Just CloseMoveMode)
+        ]
+
+
+{-| A 44 px button of the movement toolbar; disabled while `maybeMsg` is
+`Nothing`.
+-}
+moveToolBtn : String -> FeatherIcons.Icon -> Maybe Msg -> Html Msg
+moveToolBtn label icon maybeMsg =
+    let
+        enabled =
+            maybeMsg /= Nothing
+    in
+    button
+        ([ Attr.type_ "button"
+         , Attr.attribute "aria-label" label
+         , Attr.title label
+         , Attr.disabled (not enabled)
+         , Attr.style "display" "inline-flex"
+         , Attr.style "align-items" "center"
+         , Attr.style "justify-content" "center"
+         , Attr.style "width" "44px"
+         , Attr.style "height" "44px"
+         , Attr.style "flex-shrink" "0"
+         , Attr.style "border-radius" "10px"
+         , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
+         , Attr.style "background"
+            (if enabled then
+                "rgba(30, 41, 59, 0.85)"
+
+             else
+                "rgba(15, 23, 42, 0.4)"
+            )
+         , Attr.style "color" "#f8fafc"
+         , Attr.style "cursor"
+            (if enabled then
+                "pointer"
+
+             else
+                "default"
+            )
+         , Attr.style "opacity"
+            (if enabled then
+                "1"
+
+             else
+                "0.4"
+            )
+         ]
+            ++ (case maybeMsg of
+                    Just msg ->
+                        [ onClick msg ]
+
+                    Nothing ->
+                        []
+               )
+        )
+        [ icon |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [] ]
+
+
+{-| The movement step control: one stud, half a stud or a bit. The chosen step
+is pressed.
+-}
+stepToggle : Model -> Html Msg
+stepToggle model =
+    div
+        [ Attr.attribute "role" "group"
+        , Attr.attribute "aria-label" (tr model.language "Move step" "Siirtoaskel")
+        , Attr.style "display" "flex"
+        , Attr.style "flex-shrink" "0"
+        , Attr.style "border-radius" "10px"
+        , Attr.style "overflow" "hidden"
+        , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
+        ]
+        (List.map (stepButton model.language model.stepSize) [ Stud, HalfStud, Bit ])
+
+
+stepButton : Language -> StepSize -> StepSize -> Html Msg
+stepButton lang current size =
+    let
+        selected =
+            current == size
+    in
+    button
+        [ Attr.type_ "button"
+        , Attr.attribute "aria-label" (stepName lang size)
+        , Attr.attribute "aria-pressed"
+            (if selected then
+                "true"
+
+             else
+                "false"
+            )
+        , Attr.title (stepTip lang size)
+        , onClick (SetStepSize size)
+        , Attr.style "width" "44px"
+        , Attr.style "height" "44px"
+        , Attr.style "border" "none"
+        , Attr.style "background"
+            (if selected then
+                "rgba(250, 200, 10, 0.35)"
+
+             else
+                "rgba(30, 41, 59, 0.85)"
+            )
+        , Attr.style "color" "#f8fafc"
+        , Attr.style "font-size" "15px"
+        , Attr.style "font-weight" "600"
+        , Attr.style "cursor" "pointer"
+        ]
+        [ text (stepLabel size) ]
+
+
+stepLabel : StepSize -> String
+stepLabel size =
+    case size of
+        Stud ->
+            "1"
+
+        HalfStud ->
+            "½"
+
+        Bit ->
+            "Bit"
+
+
+stepName : Language -> StepSize -> String
+stepName lang size =
+    case size of
+        Stud ->
+            I18n.ringStudStep lang
+
+        HalfStud ->
+            I18n.ringHalfStudStep lang
+
+        Bit ->
+            I18n.ringBitStep lang
+
+
+stepTip : Language -> StepSize -> String
+stepTip lang size =
+    case size of
+        Stud ->
+            I18n.ringStudStepTip lang
+
+        HalfStud ->
+            I18n.ringHalfStudStepTip lang
+
+        Bit ->
+            I18n.ringBitStepTip lang
 
 
 enabledIf : Bool -> Msg -> Maybe Msg
