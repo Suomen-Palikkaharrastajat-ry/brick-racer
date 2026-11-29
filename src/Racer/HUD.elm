@@ -717,8 +717,11 @@ viewSpeedDial kmh =
                     ]
                     [ Svg.text "km/h" ]
               , Svg.g
+                    -- No CSS transition: the needle is turned anew every frame,
+                    -- and a transition would start another transform animation
+                    -- on top of the running one each frame (they stack up in
+                    -- iOS Safari).
                     [ SvgA.transform ("rotate(" ++ String.fromFloat (dialAngle kmh) ++ " 100 100)")
-                    , SvgA.style "transition: transform 0.12s linear"
                     ]
                     [ Svg.line
                         [ SvgA.x1 "100"
@@ -984,8 +987,9 @@ viewSlope gradeRatio =
             ]
             []
         , Svg.g
+            -- No CSS transition: the tilt is set anew every frame (see the
+            -- speedometer needle in `viewSpeedDial`).
             [ SvgA.transform ("rotate(" ++ String.fromFloat angle ++ " 24 12)")
-            , SvgA.style "transition: transform 0.3s ease"
             ]
             [ Svg.line
                 [ SvgA.x1 "2"

@@ -393,6 +393,7 @@ type Msg
     | KeyDown Shortcuts.KeyEvent
     | KeyUp String
     | VisibilityChanged Browser.Events.Visibility
+    | WindowBlurred
     | AnimationFrame Float
     | CamMouseDown Float Float
     | CamMouseMove Float Float
@@ -1715,6 +1716,10 @@ update msg model =
 
                 _ ->
                     ( model, Cmd.none )
+
+        WindowBlurred ->
+            -- The key-ups of keys held as the window loses focus go elsewhere.
+            ( { model | pressedKeys = Set.empty, touch = emptyTouch }, Cmd.none )
 
         AnimationFrame deltaMs ->
             stepFrame deltaMs model
@@ -4313,6 +4318,7 @@ subscriptions model =
         , GamePorts.qrCodeScanned QrCodeScanned
         , GamePorts.qrScannerError QrScannerError
         , Browser.Events.onVisibilityChange VisibilityChanged
+        , Ports.windowBlurred (\() -> WindowBlurred)
         , Browser.Events.onKeyDown (Decode.map KeyDown keyEventDecoder)
         , Browser.Events.onKeyUp (Decode.map KeyUp (Decode.field "key" Decode.string))
         ]

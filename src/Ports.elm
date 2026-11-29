@@ -8,12 +8,13 @@ port module Ports exposing
     , saveBuildHistory
     , thumbnailLoaded
     , updateAudioState
+    , windowBlurred
     )
 
 {-| Ports of Brick Racer whose payload is its own: the procedural Web Audio
 telemetry and one-shot sounds `audio.js` plays, the part pictures of the
-car editor's dock, its saved build history and the safe mode after a crash
-(`crash-guard.js`). Every other port the game uses is shared by the Brick Frame
+car editor's dock, its saved build history, the safe mode after a crash
+(`crash-guard.js`) and the window losing focus. Every other port the game uses is shared by the Brick Frame
 games and lives in `Game.Ports`.
 -}
 
@@ -77,3 +78,9 @@ memory, and reloaded it): `main.js` sends `True` once at start-up
 resolution (`Racer.SafeMode`).
 -}
 port safeModeChanged : (Bool -> msg) -> Sub msg
+
+
+{-| The window lost focus (`blur` on `window` in `main.js`): the key-ups of
+keys held then go elsewhere, so the race lets go of its held controls.
+-}
+port windowBlurred : (() -> msg) -> Sub msg

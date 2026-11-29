@@ -76,6 +76,10 @@ initWebglRecovery({ guard: crashGuard, notice, language: readLanguage })
 window.addEventListener('webglcontextlost', () => console.warn('[brick-racer] WebGL context lost'), true)
 window.addEventListener('webglcontextrestored', () => console.warn('[brick-racer] WebGL context restored'), true)
 
+// Keys held when the window loses focus send their key-up elsewhere: the race
+// lets go of its held controls on the blur (`Ports.windowBlurred`).
+window.addEventListener('blur', () => ports?.windowBlurred?.send(null))
+
 // Part pictures for the car editor's dock (`Pages.Build`) and pictures of
 // whole bases and saved builds, from the same catalog the game loads its parts
 // from. The base pictures do not wait behind the dock's part pictures
