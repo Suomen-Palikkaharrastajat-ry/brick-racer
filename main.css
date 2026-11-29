@@ -28,12 +28,6 @@ body {
   }
 }
 
-.racer-hud-glass {
-  background: rgba(5, 19, 29, 0.78);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-}
-
 /* Phones play in landscape only. In portrait, cover the game with a hint until
    the phone is turned. Touch devices only: desktop windows never show it. */
 .rotate-hint {
