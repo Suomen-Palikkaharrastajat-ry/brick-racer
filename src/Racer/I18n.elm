@@ -88,6 +88,12 @@ module Racer.I18n exposing
     , pasteFromClipboard
     , pastePlaceholder
     , playerOptionsHeading
+    , qrScanNotABuild
+    , qrScanNotACar
+    , qrScanOpened
+    , qrScanPlayLink
+    , qrScanRoomLink
+    , qrScanSailsLink
     , qrShareCaption
     , qrTooLarge
     , raceAgainButton
@@ -2045,3 +2051,75 @@ qrTooLarge lang length limit =
 
         En ->
             "This car is too big for a QR code (its link has " ++ String.fromInt length ++ " characters, at most " ++ String.fromInt limit ++ "). Copy the link and open it on your phone."
+
+
+{-| Notice after a scanned car build was opened in the editor.
+-}
+qrScanOpened : Language -> String
+qrScanOpened lang =
+    case lang of
+        Fi ->
+            "Skannattu auto avattu"
+
+        En ->
+            "Scanned car opened"
+
+
+{-| A scanned code is a Brick Sails link.
+-}
+qrScanSailsLink : Language -> String
+qrScanSailsLink lang =
+    case lang of
+        Fi ->
+            "Tämä QR-koodi on Maata näkyvissä! -pelin linkki, ei auto. Skannaa Pienajoista jaettu auto."
+
+        En ->
+            "This QR code is a Brick Sails link, not a car. Scan a car shared from Brick Racers."
+
+
+{-| A scanned code is a Brick Play link.
+-}
+qrScanPlayLink : Language -> String
+qrScanPlayLink lang =
+    case lang of
+        Fi ->
+            "Tämä QR-koodi on Rakenna-sovelluksen linkki, ei auto. Skannaa Pienajoista jaettu auto."
+
+        En ->
+            "This QR code is a Brick Play link, not a car. Scan a car shared from Brick Racers."
+
+
+{-| A scanned code is a room invitation, not a car build.
+-}
+qrScanRoomLink : Language -> String
+qrScanRoomLink lang =
+    case lang of
+        Fi ->
+            "Tämä QR-koodi on huoneen kutsu, ei auto. Liity huoneeseen tallista."
+
+        En ->
+            "This QR code is a room invitation, not a car. Join rooms from the garage."
+
+
+{-| A scanned code holds no car build link.
+-}
+qrScanNotABuild : Language -> String
+qrScanNotABuild lang =
+    case lang of
+        Fi ->
+            "QR-koodissa ei ole auton rakennuslinkkiä."
+
+        En ->
+            "That QR code holds no car build link."
+
+
+{-| A scanned build link that cannot be decoded as a car.
+-}
+qrScanNotACar : Language -> String
+qrScanNotACar lang =
+    case lang of
+        Fi ->
+            "Skannattua autoa ei voitu lukea."
+
+        En ->
+            "The scanned build could not be read as a car."

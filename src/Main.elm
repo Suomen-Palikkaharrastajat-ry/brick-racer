@@ -17,6 +17,7 @@ import Browser.Events
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import Game.BuildHistory as BuildHistory exposing (History)
+import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
 import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState, RoomStatus(..))
 import Game.PartLoading as PartLoading
@@ -43,7 +44,6 @@ import Racer.Audio as Audio
 import Racer.Camera as RacerCamera
 import Racer.Course as Course
 import Racer.Editor as Editor
-import Racer.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Racer.HUD as HUD exposing (HudAlert)
 import Racer.I18n as RI18n
 import Racer.Ingest as Ingest
@@ -1589,42 +1589,51 @@ updateRace msg model =
             ( model, GamePorts.openQrScanner () )
 
         QrCodeScanned scannedHash ->
-            let
-                trimmed =
-                    String.trim scannedHash
-
-                lower =
-                    String.toLower trimmed
-            in
-            case RacerRoom.scannedRoomCode trimmed of
-                Just code ->
+            case model.page of
+                BuildPage build ->
                     let
-                        vHash =
-                            case activeDocument model.page of
-                                Just doc ->
-                                    Ingest.encodeRaceHash model.map doc
-
-                                Nothing ->
-                                    ""
+                        ( nextBuild, buildCmd, outcome ) =
+                            Build.update (Build.ScannedCode scannedHash) build
                     in
-                    ( { model | playerModeTab = Garage.NetworkTab, roomCodeInput = code }
-                    , GamePorts.joinMultiplayerRoom
-                        { roomId = code
-                        , name = "Racer"
-                        , vehicleHash = vHash
-                        }
-                    )
+                    buildOutcome build nextBuild buildCmd outcome { model | buildHistory = Build.history nextBuild }
 
-                Nothing ->
-                    if String.contains "room=" lower || String.contains "join=" lower then
-                        -- Another game's room link (Brick Sails, Brick Play,
-                        -- ...): not a room of this game, and not a car either.
-                        ( model, Cmd.none )
+                _ ->
+                    let
+                        trimmed =
+                            String.trim scannedHash
 
-                    else
-                        ( { model | pendingBinaryPaste = Just scannedHash }
-                        , GamePorts.decodeBinaryHash scannedHash
-                        )
+                        lower =
+                            String.toLower trimmed
+                    in
+                    case RacerRoom.scannedRoomCode trimmed of
+                        Just code ->
+                            let
+                                vHash =
+                                    case activeDocument model.page of
+                                        Just doc ->
+                                            Ingest.encodeRaceHash model.map doc
+
+                                        Nothing ->
+                                            ""
+                            in
+                            ( { model | playerModeTab = Garage.NetworkTab, roomCodeInput = code }
+                            , GamePorts.joinMultiplayerRoom
+                                { roomId = code
+                                , name = "Racer"
+                                , vehicleHash = vHash
+                                }
+                            )
+
+                        Nothing ->
+                            if String.contains "room=" lower || String.contains "join=" lower then
+                                -- Another game's room link (Brick Sails, Brick Play,
+                                -- ...): not a room of this game, and not a car either.
+                                ( model, Cmd.none )
+
+                            else
+                                ( { model | pendingBinaryPaste = Just scannedHash }
+                                , GamePorts.decodeBinaryHash scannedHash
+                                )
 
         QrScannerError _ ->
             ( model, Cmd.none )
@@ -4646,7 +4655,7 @@ view model =
                         , onCopyShareLink = CopyMultiplayerLink
                         , remoteCar = remoteCarLook model
                         }
-                        { key = GraphicsLoss.canvasKey race.graphics
+                        { key = GraphicsLoss.canvasKey "race-canvas" race.graphics
                         , canvasAttrs = Race.graphicsEvents { onLost = GraphicsLost, onRestored = GraphicsRestored }
                         }
 

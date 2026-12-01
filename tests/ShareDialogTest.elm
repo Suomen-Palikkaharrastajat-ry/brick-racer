@@ -9,6 +9,7 @@ field.
 -}
 
 import Expect
+import Game.QrShare as GameQr
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
 import Json.Decode as Decode
@@ -18,7 +19,7 @@ import Pages.Build as Build exposing (BuilderTab(..), Msg(..))
 import Racer.Editor as Editor
 import Racer.I18n as RI18n
 import Racer.Ingest as Ingest
-import Racer.QrShare as QrShare
+import Racer.QrShare as QrShare exposing (ScanRejection(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
@@ -84,18 +85,18 @@ suite =
             , test "a short link makes a QR code" <|
                 \_ ->
                     case QrShare.qrCode "https://pienajot.palikkaharrastajat.fi/#b/abc" of
-                        QrShare.QrReady _ ->
+                        GameQr.QrReady _ ->
                             Expect.pass
 
-                        QrShare.TooLong _ ->
+                        GameQr.TooLong _ ->
                             Expect.fail "expected a QR code"
             , test "a link past the limit is too long" <|
                 \_ ->
                     case QrShare.qrCode (String.repeat (QrShare.maxQrLength + 1) "a") of
-                        QrShare.TooLong length ->
+                        GameQr.TooLong length ->
                             Expect.equal (QrShare.maxQrLength + 1) length
 
-                        QrShare.QrReady _ ->
+                        GameQr.QrReady _ ->
                             Expect.fail "expected too long"
             ]
         , describe "share dialog"
@@ -177,5 +178,50 @@ suite =
                     , (step (ClipboardFailed "unsupported") opened).pasteError
                     )
                         |> Expect.equal ( Just (RI18n.clipboardDenied En), Just (RI18n.clipboardUnavailable En) )
+            ]
+        , describe "builder QR scan filter"
+            [ test "parseScanned accepts car build links and drops map=" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> QrShare.parseScanned "https://pienajot.palikkaharrastajat.fi/#b/abc_-09" |> Expect.equal (Ok "#b/abc_-09")
+                        , \_ -> QrShare.parseScanned "https://pienajot.palikkaharrastajat.fi/#map=fell-autumn-fog-1&b/abc" |> Expect.equal (Ok "#b/abc")
+                        , \_ -> QrShare.parseScanned "https://pienajot.palikkaharrastajat.fi/#model=1%204%200&parts=3001" |> Expect.equal (Ok "#model=1%204%200&parts=3001")
+                        ]
+                        ()
+            , test "parseScanned rejects Brick Sails, Brick Play, rooms, and unrelated text" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> QrShare.parseScanned "https://ohoi.palikkaharrastajat.fi/#b/abc" |> Expect.equal (Err SailsLink)
+                        , \_ -> QrShare.parseScanned "https://rakenna.palikkaharrastajat.fi/#b/abc" |> Expect.equal (Err PlayLink)
+                        , \_ -> QrShare.parseScanned "#/play/ROOM1/b/abc" |> Expect.equal (Err PlayLink)
+                        , \_ -> QrShare.parseScanned "https://pienajot.palikkaharrastajat.fi/#room=ABCD" |> Expect.equal (Err RoomLink)
+                        , \_ -> QrShare.parseScanned "hello racer" |> Expect.equal (Err NotABuildLink)
+                        ]
+                        ()
+            , test "a scanned Sails link keeps the current car and shows a notice" <|
+                \_ ->
+                    opened
+                        |> step (ScannedCode "https://ohoi.palikkaharrastajat.fi/#b/abc")
+                        |> Expect.all
+                            [ \m -> Expect.equal (Build.document opened) (Build.document m)
+                            , \m -> Expect.equal (Just (RI18n.qrScanSailsLink En)) m.notice
+                            ]
+            , test "a scanned car link opens in the car editor" <|
+                \_ ->
+                    case Editor.bases of
+                        base :: _ ->
+                            let
+                                link =
+                                    QrShare.shareUrl QrShare.defaultShareBase (Ingest.encodeBuildLink base.document)
+                            in
+                            opened
+                                |> step (ScannedCode link)
+                                |> Expect.all
+                                    [ \m -> Expect.equal (Ingest.encodeBuildLink base.document) (Ingest.encodeBuildLink (Build.document m))
+                                    , \m -> Expect.equal (Just (RI18n.qrScanOpened En)) m.notice
+                                    ]
+
+                        [] ->
+                            Expect.fail "expected a starter base"
             ]
         ]

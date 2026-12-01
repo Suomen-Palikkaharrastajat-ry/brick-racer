@@ -17,18 +17,17 @@ way back once they cannot be.
 
 import DesignTokens.Colors as Brand
 import FeatherIcons
+import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.Grid as Grid
 import Game.Multiplayer as Multiplayer exposing (RemotePlayer, Role(..), RoomState, RoomStatus(..))
 import Game.MultiplayerUI as MultiplayerUI
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes as Attr
-import Html.Events exposing (on, onClick, preventDefaultOn)
+import Html.Events exposing (onClick)
 import Html.Keyed as Keyed
 import I18n exposing (Language)
-import Json.Decode as Decode
 import Math.Vector3 as Vec3 exposing (vec3)
 import Racer.Analyze exposing (CarMeshBundle)
-import Racer.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Racer.HUD as HUD exposing (HudActions, HudViewData)
 import Racer.I18n as RI18n
 import Racer.Render as Render exposing (RenderCarSlot)
@@ -72,28 +71,7 @@ for the other canvases) leaves it alone.
 -}
 graphicsEvents : { onLost : msg, onRestored : msg } -> List (Html.Attribute msg)
 graphicsEvents msgs =
-    [ preventDefaultOn "webglcontextlost" (onShownCanvas ( msgs.onLost, True ))
-    , on "webglcontextrestored" (onShownCanvas msgs.onRestored)
-    , Attr.attribute "data-webgl-recovery" "self"
-    ]
-
-
-{-| Only for a canvas on the page: `webgl-release.js` loses the context of
-a canvas Elm has dropped (a race left, a restored context replaced by a
-fresh canvas), and that old canvas still carries these handlers.
--}
-onShownCanvas : a -> Decode.Decoder a
-onShownCanvas msg =
-    -- A browser without `isConnected` (none still in use) counts as shown.
-    Decode.oneOf [ Decode.at [ "target", "isConnected" ] Decode.bool, Decode.succeed True ]
-        |> Decode.andThen
-            (\shown ->
-                if shown then
-                    Decode.succeed msg
-
-                else
-                    Decode.fail "canvas no longer shown"
-            )
+    GraphicsLoss.canvasEvents msgs
 
 
 {-| Over the race view while its WebGL context is lost: a notice that the

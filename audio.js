@@ -13,16 +13,6 @@ import {
 export function createAudioEngine(initialMuted = false) {
   const engine = new BaseAudioEngine(initialMuted)
 
-  // iOS Safari puts the context in 'interrupted' (a call, Siri, another
-  // app's audio, the page coming back from the background); the shared base
-  // only resumes a 'suspended' one, so the game would stay silent.
-  const baseEnsureContext = engine.ensureContext.bind(engine)
-  engine.ensureContext = function () {
-    const ctx = baseEnsureContext()
-    if (ctx && ctx.state === 'interrupted') ctx.resume?.()?.catch?.(() => {})
-    return ctx
-  }
-
   let wind = null
   let rumble = null
   let clatter = null

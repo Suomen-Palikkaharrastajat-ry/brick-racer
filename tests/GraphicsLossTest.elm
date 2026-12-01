@@ -8,10 +8,10 @@ back (`Pages.Race.viewGraphicsNotice`).
 -}
 
 import Expect
+import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
 import Pages.Race as Race
-import Racer.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Racer.I18n as RI18n
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
@@ -60,8 +60,8 @@ suite =
                     |> Expect.equal ( False, 1, 1 )
         , test "a new canvas has a new key" <|
             \_ ->
-                GraphicsLoss.canvasKey (ticks 5 1000 (GraphicsLoss.lost GraphicsLoss.init))
-                    |> Expect.notEqual (GraphicsLoss.canvasKey GraphicsLoss.init)
+                GraphicsLoss.canvasKey "race-canvas" (ticks 5 1000 (GraphicsLoss.lost GraphicsLoss.init))
+                    |> Expect.notEqual (GraphicsLoss.canvasKey "race-canvas" GraphicsLoss.init)
         , test "retries stop after the limit and the player may give up" <|
             \_ ->
                 ( deadCanvas.generation, deadCanvas.retries, GraphicsLoss.gaveUp deadCanvas )

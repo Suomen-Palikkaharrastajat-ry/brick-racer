@@ -3,7 +3,6 @@ module Pages.Build exposing
     , Model
     , Msg(..)
     , Outcome(..)
-    , StepSize(..)
     , document
     , history
     , init
@@ -50,7 +49,9 @@ import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
 import Game.BuildHistory as BuildHistory exposing (History)
+import Game.Modal as Modal
 import Game.ModelPreview as ModelPreview
+import Game.MoveMode as MoveMode exposing (StepSize(..))
 import Game.Ports as GamePorts
 import Html exposing (Html, button, div, h3, input, span, text, textarea)
 import Html.Attributes as Attr
@@ -65,7 +66,6 @@ import LDraw.Resolve exposing (PartCache)
 import LDraw.Writer as Writer
 import Ports
 import Process
-import QRCode
 import Racer.Analyze as Analyze
 import Racer.Editor as Editor exposing (Base, PartEntry)
 import Racer.GarageFloor as GarageFloor
@@ -78,7 +78,6 @@ import Studio.Colours as Colours
 import Studio.Core as Core
 import Studio.Health as Health
 import Studio.Shortcuts as StudioShortcuts exposing (TurnDirection(..))
-import Svg.Attributes
 import Task
 import Time
 import UI.PartCard as PartCard
@@ -144,16 +143,6 @@ type alias Model =
     }
 
 
-{-| The step of the movement mode's moves, the same control as Brick Play's
-move step: `Stud` (20 LDU sideways, 24 LDU up or down), `HalfStud` (10 LDU
-sideways, 8 LDU up or down) and `Bit` (1 LDU, fine mode).
--}
-type StepSize
-    = Stud
-    | HalfStud
-    | Bit
-
-
 {-| Editor messages.
 -}
 type Msg
@@ -193,6 +182,7 @@ type Msg
     | CloseModal
     | RequestFileUpload
     | OpenQrScanner
+    | ScannedCode String
     | LoadExternalDocument Document (Maybe Base)
     | ClockTick Time.Posix
     | AutoSave Int Time.Posix
@@ -987,25 +977,15 @@ updateModel msg model =
 
         TapTimed posix ->
             let
-                now =
-                    Time.posixToMillis posix
-
-                selection =
-                    model.studio.selection
-
-                isSecondTap =
-                    case model.lastTap of
-                        Just previous ->
-                            now - previous.at <= doubleTapMs && previous.selection == selection && not (Set.isEmpty selection)
-
-                        Nothing ->
-                            False
+                res =
+                    MoveMode.recordTap (isLockedBase model) model.studio (Time.posixToMillis posix) model.lastTap
             in
-            if isSecondTap then
-                ( openMoveMode { model | lastTap = Nothing }, Cmd.none, Stay )
+            case res.opened of
+                Just selection ->
+                    ( { model | lastTap = res.lastTap, moveMode = Just selection }, Cmd.none, Stay )
 
-            else
-                ( { model | lastTap = Just { at = now, selection = selection } }, Cmd.none, Stay )
+                Nothing ->
+                    ( { model | lastTap = res.lastTap }, Cmd.none, Stay )
 
         ClockTick now ->
             ( { model | clock = Time.posixToMillis now }, Cmd.none, Stay )
@@ -1141,6 +1121,13 @@ updateModel msg model =
         OpenQrScanner ->
             ( model, Cmd.none, TriggerQrScanner )
 
+        ScannedCode raw ->
+            let
+                ( next, cmd ) =
+                    openScanned raw model
+            in
+            ( next, cmd, Stay )
+
         LoadExternalDocument doc maybeBase ->
             let
                 newBase =
@@ -1175,15 +1162,50 @@ importPasted model =
 -}
 modalKeyDecoder : Decode.Decoder Msg
 modalKeyDecoder =
-    Decode.field "key" Decode.string
-        |> Decode.andThen
-            (\key ->
-                if key == "Escape" || key == "Esc" then
-                    Decode.succeed CloseModal
+    Modal.modalKeyDecoder CloseModal
 
-                else
-                    Decode.fail "not Escape"
-            )
+
+{-| Open a scanned QR code (`Racer.QrShare.parseScanned`): a car build link
+opens in the editor; Brick Sails, Brick Play, room links, or invalid text
+leave the current car untouched and show a notice.
+-}
+openScanned : String -> Model -> ( Model, Cmd Msg )
+openScanned raw model =
+    let
+        lang =
+            model.language
+
+        refuse text =
+            ( { model | notice = Just text }, Cmd.none )
+    in
+    case QrShare.parseScanned raw of
+        Err rejection ->
+            refuse (scanRejectionText lang rejection)
+
+        Ok hash ->
+            case Ingest.decodeRaceInput Nothing hash of
+                Ok decoded ->
+                    replaceBuild (Editor.baseOf decoded.document) decoded.document { model | pasteText = "", pasteError = Nothing }
+                        |> Tuple.mapFirst (\m -> { m | notice = Just (RI18n.qrScanOpened lang) })
+
+                Err _ ->
+                    refuse (RI18n.qrScanNotACar lang)
+
+
+scanRejectionText : Language -> QrShare.ScanRejection -> String
+scanRejectionText lang rejection =
+    case rejection of
+        QrShare.SailsLink ->
+            RI18n.qrScanSailsLink lang
+
+        QrShare.PlayLink ->
+            RI18n.qrScanPlayLink lang
+
+        QrShare.RoomLink ->
+            RI18n.qrScanRoomLink lang
+
+        QrShare.NotABuildLink ->
+            RI18n.qrScanNotABuild lang
 
 
 {-| The page link of the build on the stand and its QR code.
@@ -1263,13 +1285,6 @@ isTap event =
             False
 
 
-{-| The longest gap, in ms, between two taps that makes a double-tap.
--}
-doubleTapMs : Int
-doubleTapMs =
-    400
-
-
 eventCmd : Core.Event -> Cmd Msg
 eventCmd event =
     case event of
@@ -1308,11 +1323,12 @@ may move (a double-tap or double-click on a brick).
 -}
 openMoveMode : Model -> Model
 openMoveMode model =
-    if canMove model then
-        { model | moveMode = Just model.studio.selection }
+    case MoveMode.openSelection (isLockedBase model) model.studio of
+        Just selection ->
+            { model | moveMode = Just selection }
 
-    else
-        model
+        Nothing ->
+            model
 
 
 {-| Whether the selection holds a part the movement mode may move: one that is
@@ -1320,10 +1336,7 @@ not glued and not the locked starter base.
 -}
 canMove : Model -> Bool
 canMove model =
-    Core.selectionMovable model.studio
-        && (Core.getPlacements model.studio
-                |> List.any (\p -> Set.member p.id model.studio.selection && not (isLockedBase model p))
-           )
+    MoveMode.canMove (isLockedBase model) model.studio
 
 
 {-| Close the movement mode: back to the normal toolbar, the `Stud` step, and
@@ -1340,16 +1353,16 @@ before the update).
 -}
 keepMoveMode : Model -> Model -> Model
 keepMoveMode before after =
-    case after.moveMode of
-        Just opened ->
-            if after.studio.selection /= opened || (after.activeTab /= before.activeTab && after.activeTab /= BuildBricksTab) then
+    if MoveMode.keepOpen after.moveMode after.studio (after.activeTab /= before.activeTab && after.activeTab /= BuildBricksTab) then
+        after
+
+    else
+        case after.moveMode of
+            Just _ ->
                 closeMoveMode after
 
-            else
+            Nothing ->
                 after
-
-        Nothing ->
-            after
 
 
 {-| Run `step` on the selection without the locked starter base, then select
@@ -1358,81 +1371,22 @@ where it is (the base is one piece, so `runCore` alone would let it move).
 -}
 withoutLockedBase : Model -> (Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )) -> Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )
 withoutLockedBase model step studio =
-    let
-        selection =
-            studio.selection
-
-        lockedIds =
-            Core.getPlacements studio
-                |> List.filter (isLockedBase model)
-                |> List.map .id
-                |> Set.fromList
-
-        movable =
-            Set.diff selection lockedIds
-    in
-    if movable == selection then
-        step studio
-
-    else
-        let
-            ( narrowed, cmd1, events1 ) =
-                Core.update (Core.Select movable) studio
-
-            ( moved, cmd2, events2 ) =
-                step narrowed
-
-            ( restored, cmd3, events3 ) =
-                Core.update (Core.Select selection) moved
-        in
-        ( restored, Cmd.batch [ cmd1, cmd2, cmd3 ], events1 ++ events2 ++ events3 )
+    MoveMode.withoutLockedBase (isLockedBase model) step studio
 
 
 {-| The builder's own move steps (keys, Raise, Lower and the drag grid).
 -}
 builderNudgeSteps : { horizontal : Float, vertical : Float }
 builderNudgeSteps =
-    { horizontal = 20, vertical = 8 }
-
-
-{-| The distances of a movement-mode step (Brick Play's `Step.steps`).
--}
-stepDistances : StepSize -> { horizontal : Float, vertical : Float }
-stepDistances size =
-    case size of
-        Stud ->
-            { horizontal = 20, vertical = 24 }
-
-        HalfStud ->
-            { horizontal = 10, vertical = 8 }
-
-        Bit ->
-            { horizontal = 1, vertical = 1 }
+    MoveMode.builderNudgeSteps
 
 
 {-| Move the selection one `size` step in `direction` (up and down as the Raise
-and Lower buttons do), one history entry. The step is set only for this move,
-so the builder's keys and drags keep `builderNudgeSteps`; `Bit` moves through
-fine mode, which `SetStepSize` switched on.
+and Lower buttons do), one history entry.
 -}
 moveSelected : StepSize -> StudioShortcuts.NudgeDirection -> Core.Model -> ( Core.Model, Cmd Core.Msg, List Core.Event )
-moveSelected size direction studio =
-    let
-        move =
-            case direction of
-                StudioShortcuts.Up ->
-                    Core.raiseSelected
-
-                StudioShortcuts.Down ->
-                    Core.lowerSelected
-
-                _ ->
-                    Core.update (Core.NudgeSelection (StudioShortcuts.Nudge { direction = direction, fine = False }))
-
-        ( moved, cmd, events ) =
-            move (Core.setNudgeSteps (stepDistances size) studio)
-    in
-    ( Core.setNudgeSteps builderNudgeSteps moved, cmd, events )
+moveSelected =
+    MoveMode.moveSelected
 
 
 {-| Whether `placement` is the locked starter base.
@@ -2934,206 +2888,27 @@ viewShareModal model =
 
                 Nothing ->
                     shareQrOf model
-
-        secondary =
-            [ Attr.type_ "button"
-            , Attr.style "padding" "6px 12px"
-            , Attr.style "border-radius" "8px"
-            , Attr.style "background" "rgba(15, 23, 42, 0.8)"
-            , Attr.style "color" Brand.legoWhite
-            , Attr.style "font-weight" "700"
-            , Attr.style "font-size" "12px"
-            , Attr.style "cursor" "pointer"
-            , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
-            , Attr.style "touch-action" "manipulation"
-            ]
     in
-    modalFrame
-        { testId = "share-dialog"
+    Modal.shareDialog
+        { id = "racer-share-dialog"
         , title = RI18n.shareDialogTitle lang
         , closeLabel = RI18n.closeDialog lang
         , onClose = CloseModal
+        , codeLabel = RI18n.shareCodeLabel lang
+        , copyLabel = RI18n.copyShareLink lang
+        , copyButtonLabel = RI18n.copyShareLink lang
+        , copiedLabel = RI18n.shareCopied lang
+        , copied = model.shareCopied
+        , onCopy = CopyBuildCode
+        , downloadIoLabel = RI18n.shareDownloadIo lang
+        , onDownloadIo = DownloadIo
+        , link = link
+        , qr = code
+        , qrCaption = RI18n.qrShareCaption lang
+        , qrTooLarge = RI18n.qrTooLarge lang
+        , width = model.width
+        , height = model.height
         }
-        [ div [ Attr.style "display" "flex", Attr.style "flex-wrap" "wrap", Attr.style "gap" "16px", Attr.style "align-items" "flex-start", Attr.style "justify-content" "center" ]
-            [ div [ Attr.style "display" "flex", Attr.style "flex-direction" "column", Attr.style "gap" "8px", Attr.style "flex" "1 1 240px", Attr.style "min-width" "0" ]
-                [ span [ Attr.style "font-size" "12px", Attr.style "font-weight" "700", Attr.style "color" "#cbd5e1" ]
-                    [ text (RI18n.shareCodeLabel lang) ]
-                , textarea
-                    [ Attr.attribute "data-testid" "share-code"
-                    , Attr.readonly True
-                    , Attr.rows 3
-                    , Attr.value link
-                    , Attr.attribute "aria-label" (RI18n.shareCodeLabel lang)
-                    , Attr.attribute "spellcheck" "false"
-                    , Attr.style "box-sizing" "border-box"
-                    , Attr.style "width" "100%"
-                    , Attr.style "padding" "8px"
-                    , Attr.style "border-radius" "8px"
-                    , Attr.style "background" "rgba(15, 23, 42, 0.8)"
-                    , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
-                    , Attr.style "color" Brand.legoWhite
-                    , Attr.style "font-family" "monospace"
-                    , Attr.style "font-size" "12px"
-                    , Attr.style "line-height" "1.4"
-                    , Attr.style "word-break" "break-all"
-                    , Attr.style "resize" "none"
-                    , Attr.style "user-select" "text"
-                    , Attr.style "-webkit-user-select" "text"
-                    ]
-                    []
-                , div [ Attr.style "display" "flex", Attr.style "flex-wrap" "wrap", Attr.style "align-items" "center", Attr.style "gap" "8px" ]
-                    [ button
-                        (Attr.attribute "data-testid" "share-copy" :: onClick CopyBuildCode :: secondary)
-                        [ text (RI18n.copyShareLink lang) ]
-                    , if model.shareCopied then
-                        span [ Attr.attribute "data-testid" "share-copied", Attr.attribute "role" "status", Attr.style "font-size" "12px", Attr.style "color" "#86efac" ]
-                            [ text (RI18n.shareCopied lang) ]
-
-                      else
-                        text ""
-                    ]
-                , button
-                    (Attr.attribute "data-testid" "share-download-io"
-                        :: onClick DownloadIo
-                        :: Attr.style "display" "inline-flex"
-                        :: Attr.style "align-items" "center"
-                        :: Attr.style "gap" "6px"
-                        :: Attr.style "align-self" "flex-start"
-                        :: secondary
-                    )
-                    [ FeatherIcons.download |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []
-                    , span [] [ text (RI18n.shareDownloadIo lang) ]
-                    ]
-                ]
-            , shareQrView model code
-            ]
-        ]
-
-
-{-| The build's QR code with its caption, or, for a build too big for a QR
-code, a note to copy the link instead. The code is as big as fits the share
-dialog, at most 320 px, on white with a quiet zone (`QRCode.toSvg`).
--}
-shareQrView : Model -> QrShare.QrCode -> Html Msg
-shareQrView model code =
-    case code of
-        QrShare.QrReady qr ->
-            let
-                size =
-                    clamp 120 320 (min (model.width - 72) (model.height - 140))
-            in
-            div
-                [ Attr.attribute "data-testid" "share-qr"
-                , Attr.style "display" "flex"
-                , Attr.style "flex-direction" "column"
-                , Attr.style "align-items" "center"
-                , Attr.style "gap" "6px"
-                , Attr.style "max-width" "100%"
-                ]
-                [ div
-                    [ Attr.attribute "data-testid" "share-qr-code"
-                    , Attr.style "width" (px size)
-                    , Attr.style "max-width" "100%"
-                    , Attr.style "aspect-ratio" "1 / 1"
-                    , Attr.style "box-sizing" "border-box"
-                    , Attr.style "padding" "6px"
-                    , Attr.style "border-radius" "8px"
-                    , Attr.style "background" "#ffffff"
-                    ]
-                    [ QRCode.toSvg [ Svg.Attributes.width "100%", Svg.Attributes.height "100%" ] qr ]
-                , div
-                    [ Attr.attribute "data-testid" "share-qr-caption"
-                    , Attr.style "font-size" "12px"
-                    , Attr.style "color" "#cbd5e1"
-                    , Attr.style "text-align" "center"
-                    ]
-                    [ text (RI18n.qrShareCaption model.language) ]
-                ]
-
-        QrShare.TooLong length ->
-            div
-                [ Attr.attribute "data-testid" "share-qr-too-large"
-                , Attr.attribute "role" "status"
-                , Attr.style "font-size" "12px"
-                , Attr.style "color" "#fbbf24"
-                ]
-                [ text (RI18n.qrTooLarge model.language length QrShare.maxQrLength) ]
-
-
-{-| The frame of every modal dialog of the editor: a translucent shade over
-the whole editor that takes every tap outside the dialog (a tap on it closes
-the dialog), and the dialog with its title and a close (X) button at the top
-right. The Escape key is subscribed to separately (`modalKeyDecoder`).
--}
-modalFrame : { testId : String, title : String, closeLabel : String, onClose : msg } -> List (Html msg) -> Html msg
-modalFrame config body =
-    div
-        [ Attr.attribute "data-testid" "modal-layer"
-        , Attr.style "position" "fixed"
-        , Attr.style "inset" "0"
-        , Attr.style "z-index" "60"
-        , Attr.style "display" "flex"
-        , Attr.style "align-items" "center"
-        , Attr.style "justify-content" "center"
-        , Attr.style "box-sizing" "border-box"
-        , Attr.style "padding" "max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left))"
-        ]
-        [ div
-            [ Attr.attribute "data-testid" "modal-backdrop"
-            , Attr.attribute "aria-hidden" "true"
-            , onClick config.onClose
-            , Attr.style "position" "absolute"
-            , Attr.style "inset" "0"
-            , Attr.style "background" "rgba(2, 6, 23, 0.66)"
-            , Attr.style "touch-action" "none"
-            ]
-            []
-        , div
-            [ Attr.attribute "data-testid" config.testId
-            , Attr.attribute "role" "dialog"
-            , Attr.attribute "aria-modal" "true"
-            , Attr.attribute "aria-label" config.title
-            , Attr.style "position" "relative"
-            , Attr.style "width" "100%"
-            , Attr.style "max-width" "680px"
-            , Attr.style "max-height" "100%"
-            , Attr.style "overflow-y" "auto"
-            , Attr.style "box-sizing" "border-box"
-            , Attr.style "padding" "12px 16px 16px"
-            , Attr.style "border-radius" "16px"
-            , Attr.style "background" "rgba(13, 23, 34, 0.98)"
-            , Attr.style "border" "1px solid rgba(255, 255, 255, 0.15)"
-            , Attr.style "box-shadow" "0 20px 48px rgba(0, 0, 0, 0.55)"
-            , Attr.style "color" "#f8fafc"
-            , Attr.style "user-select" "text"
-            , Attr.style "-webkit-user-select" "text"
-            ]
-            (div [ Attr.style "display" "flex", Attr.style "align-items" "center", Attr.style "justify-content" "space-between", Attr.style "gap" "8px", Attr.style "margin-bottom" "12px" ]
-                [ h3 [ Attr.style "font-size" "14px", Attr.style "font-weight" "800", Attr.style "color" Brand.legoYellow, Attr.style "text-transform" "uppercase", Attr.style "margin" "0" ]
-                    [ text config.title ]
-                , button
-                    [ Attr.type_ "button"
-                    , onClick config.onClose
-                    , Attr.attribute "data-testid" "modal-close"
-                    , Attr.attribute "aria-label" config.closeLabel
-                    , Attr.title config.closeLabel
-                    , Attr.style "width" "36px"
-                    , Attr.style "height" "36px"
-                    , Attr.style "flex-shrink" "0"
-                    , Attr.style "display" "flex"
-                    , Attr.style "align-items" "center"
-                    , Attr.style "justify-content" "center"
-                    , Attr.style "border-radius" "50%"
-                    , Attr.style "border" "1px solid rgba(148, 163, 184, 0.4)"
-                    , Attr.style "background" "rgba(15, 23, 42, 0.85)"
-                    , Attr.style "color" Brand.legoWhite
-                    , Attr.style "cursor" "pointer"
-                    ]
-                    [ FeatherIcons.x |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [] ]
-                ]
-                :: body
-            )
-        ]
 
 
 {-| Drawer showing car evaluation, telemetry specs, helper actions, and race CTA.
@@ -3572,202 +3347,32 @@ movementControls model =
     let
         lang =
             model.language
-
-        movable =
-            canMove model
-
-        move direction label icon =
-            moveToolBtn label icon (enabledIf movable (MoveSelected direction))
     in
-    div
-        [ Attr.attribute "data-testid" "movement-toolbar"
-        , Attr.attribute "role" "toolbar"
-        , Attr.attribute "aria-label" (tr lang "Movement tools" "Siirtotyökalut")
-        , Attr.style "display" "flex"
-        , Attr.style "align-items" "center"
-        , Attr.style "justify-content" "safe center"
-        , Attr.style "gap" "6px"
-        , Attr.style "flex-shrink" "0"
-        , Attr.style "overflow-x" "auto"
-        ]
-        [ if model.width < 640 then
-            text ""
-
-          else
-            moveToolBtn (tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
-        , if model.width < 640 then
-            text ""
-
-          else
-            moveToolBtn (tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
-        , move StudioShortcuts.Left (tr lang "Move left" "Siirrä vasemmalle") FeatherIcons.chevronLeft
-        , move StudioShortcuts.Right (tr lang "Move right" "Siirrä oikealle") FeatherIcons.chevronRight
-        , move StudioShortcuts.Away (tr lang "Move away" "Siirrä loitommas") FeatherIcons.chevronUp
-        , move StudioShortcuts.Toward (tr lang "Move toward" "Siirrä lähemmäs") FeatherIcons.chevronDown
-        , move StudioShortcuts.Up (tr lang "Move up" "Siirrä ylös") FeatherIcons.arrowUp
-        , move StudioShortcuts.Down (tr lang "Move down" "Siirrä alas") FeatherIcons.arrowDown
-        , stepToggle model
-        , moveToolBtn (tr lang "Done" "Valmis") FeatherIcons.check (Just CloseMoveMode)
-        ]
-
-
-{-| A 44 px button of the movement toolbar; disabled while `maybeMsg` is
-`Nothing`.
--}
-moveToolBtn : String -> FeatherIcons.Icon -> Maybe Msg -> Html Msg
-moveToolBtn label icon maybeMsg =
-    let
-        enabled =
-            maybeMsg /= Nothing
-    in
-    button
-        ([ Attr.type_ "button"
-         , Attr.attribute "aria-label" label
-         , Attr.title label
-         , Attr.disabled (not enabled)
-         , Attr.style "display" "inline-flex"
-         , Attr.style "align-items" "center"
-         , Attr.style "justify-content" "center"
-         , Attr.style "width" "44px"
-         , Attr.style "height" "44px"
-         , Attr.style "flex-shrink" "0"
-         , Attr.style "border-radius" "10px"
-         , Attr.style "border"
-            (if enabled then
-                "1px solid rgba(255, 255, 255, 0.25)"
-
-             else
-                "1px solid rgba(255, 255, 255, 0.08)"
-            )
-         , Attr.style "background"
-            (if enabled then
-                "rgba(30, 41, 59, 0.85)"
-
-             else
-                "rgba(15, 23, 42, 0.4)"
-            )
-         , Attr.style "color" "#f8fafc"
-         , Attr.style "cursor"
-            (if enabled then
-                "pointer"
-
-             else
-                "default"
-            )
-         , Attr.style "opacity"
-            (if enabled then
-                "1"
-
-             else
-                "0.4"
-            )
-         , Attr.style "touch-action" "manipulation"
-         ]
-            ++ (case maybeMsg of
-                    Just msg ->
-                        [ onClick msg ]
-
-                    Nothing ->
-                        []
-               )
-        )
-        [ icon |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [] ]
-
-
-{-| The movement step control: one stud, half a stud or a bit. The chosen step
-is pressed.
--}
-stepToggle : Model -> Html Msg
-stepToggle model =
-    div
-        [ Attr.attribute "role" "group"
-        , Attr.attribute "aria-label" (tr model.language "Move step" "Siirtoaskel")
-        , Attr.style "display" "flex"
-        , Attr.style "flex-shrink" "0"
-        , Attr.style "border-radius" "10px"
-        , Attr.style "overflow" "hidden"
-        , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
-        ]
-        (List.map (stepButton model.language model.stepSize) [ Stud, HalfStud, Bit ])
-
-
-stepButton : Language -> StepSize -> StepSize -> Html Msg
-stepButton lang current size =
-    let
-        selected =
-            current == size
-    in
-    button
-        [ Attr.type_ "button"
-        , Attr.attribute "aria-label" (stepName lang size)
-        , Attr.attribute "aria-pressed"
-            (if selected then
-                "true"
-
-             else
-                "false"
-            )
-        , Attr.title (stepTip lang size)
-        , onClick (SetStepSize size)
-        , Attr.style "width" "44px"
-        , Attr.style "height" "44px"
-        , Attr.style "border" "none"
-        , Attr.style "background"
-            (if selected then
-                "rgba(250, 200, 10, 0.35)"
-
-             else
-                "rgba(30, 41, 59, 0.85)"
-            )
-        , Attr.style "color" "#f8fafc"
-        , Attr.style "font-size" "15px"
-        , Attr.style "font-weight" "600"
-        , Attr.style "cursor" "pointer"
-        , Attr.style "touch-action" "manipulation"
-        ]
-        [ text (stepLabel lang size) ]
-
-
-{-| The label on a step button: `1` for a stud, `½` for half a stud and the
-translated word for a bit.
--}
-stepLabel : Language -> StepSize -> String
-stepLabel lang size =
-    case size of
-        Stud ->
-            "1"
-
-        HalfStud ->
-            "½"
-
-        Bit ->
-            tr lang "Bit" "Pikku"
-
-
-stepName : Language -> StepSize -> String
-stepName lang size =
-    case size of
-        Stud ->
-            I18n.ringStudStep lang
-
-        HalfStud ->
-            I18n.ringHalfStudStep lang
-
-        Bit ->
-            I18n.ringBitStep lang
-
-
-stepTip : Language -> StepSize -> String
-stepTip lang size =
-    case size of
-        Stud ->
-            I18n.ringStudStepTip lang
-
-        HalfStud ->
-            I18n.ringHalfStudStepTip lang
-
-        Bit ->
-            I18n.ringBitStepTip lang
+    MoveMode.toolbar
+        { language = lang
+        , width = model.width
+        , movable = canMove model
+        , canUndo = Core.canUndo model.studio
+        , canRedo = Core.canRedo model.studio
+        , stepSize = model.stepSize
+        , toolbarLabel = tr lang "Movement tools" "Siirtotyökalut"
+        , undoLabel = tr lang "Undo" "Kumoa"
+        , redoLabel = tr lang "Redo" "Tee uudelleen"
+        , moveLeftLabel = tr lang "Move left" "Siirrä vasemmalle"
+        , moveRightLabel = tr lang "Move right" "Siirrä oikealle"
+        , moveAwayLabel = tr lang "Move away" "Siirrä loitommas"
+        , moveTowardLabel = tr lang "Move toward" "Siirrä lähemmäs"
+        , moveUpLabel = tr lang "Move up" "Siirrä ylös"
+        , moveDownLabel = tr lang "Move down" "Siirrä alas"
+        , stepGroupLabel = tr lang "Move step" "Siirtoaskel"
+        , bitLabel = tr lang "Bit" "Pikku"
+        , doneLabel = tr lang "Done" "Valmis"
+        , onUndo = Undo
+        , onRedo = Redo
+        , onMove = MoveSelected
+        , onSetStepSize = SetStepSize
+        , onClose = CloseMoveMode
+        }
 
 
 enabledIf : Bool -> Msg -> Maybe Msg

@@ -1,14 +1,15 @@
 import './main.css'
-import { zipSync, strToU8 } from 'fflate'
 import { bootGame } from './vendor/packages/brick-frame-game/runtime/game-boot.js'
 import { readLanguage } from './vendor/packages/brick-frame-game/runtime/language.js'
-import { initGameThumbnails } from './thumbnails.js'
+import { initGameThumbnails } from './vendor/packages/brick-frame-game/runtime/thumbnails.js'
+import { initCrashGuard } from './vendor/packages/brick-frame-game/runtime/crash-guard.js'
+import { createNotice } from './vendor/packages/brick-frame-game/runtime/notice.js'
+import { setupBuilderShare } from './vendor/packages/brick-frame-game/runtime/builder-share.js'
+import { initFocusTrap } from './vendor/packages/brick-frame-game/runtime/focus-trap.js'
+import { initWebglRelease } from './vendor/packages/brick-frame-viewport/runtime/webgl-release.js'
+import { installBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-buffer-cache.js'
+import { initWebglRecovery } from './vendor/packages/brick-frame-viewport/runtime/webgl-recovery.js'
 import { createAudioEngine } from './audio.js'
-import { initWebglRelease } from './webgl-release.js'
-import { installBufferCache } from './webgl-buffer-cache.js'
-import { initCrashGuard } from './crash-guard.js'
-import { initWebglRecovery } from './webgl-recovery.js'
-import { createNotice } from './notice.js'
 import { Elm } from './src/Main.elm'
 import { tiltSteerOptions } from './steer-mode.js'
 
@@ -18,7 +19,11 @@ import { tiltSteerOptions } from './steer-mode.js'
 // (`Ports.safeModeChanged`) and undrawn meshes freed sooner. One load only;
 // the next normal start is back to full detail. (The game has no music to
 // leave out.)
-const crashGuard = await initCrashGuard()
+const crashGuard = await initCrashGuard({
+  storageKey: 'palikkakehys.racer.session',
+  channelName: 'palikkakehys.racer.guard',
+  logPrefix: '[brick-racer]',
+})
 const safeMode = crashGuard.safeMode
 const notice = createNotice()
 const english = () => readLanguage().startsWith('en')
@@ -72,7 +77,7 @@ initWebglRelease()
 // A lost WebGL context (phones drop it under memory pressure or in the
 // background) on the garage or the car editor is recovered by a reload once
 // the page is shown again, at most twice in five minutes (webgl-recovery.js).
-// The race view restores itself (`Racer.GraphicsLoss`: the race waits, then
+// The race view restores itself (`Game.GraphicsLoss`: the race waits, then
 // gets a fresh canvas) and is left alone. These only log it, for crash
 // reports. The events do not bubble, hence the capture phase.
 initWebglRecovery({ guard: crashGuard, notice, language: readLanguage })
@@ -109,53 +114,8 @@ try {
 // After the app's first subscriptions are in place.
 setTimeout(() => ports?.buildHistoryLoaded?.send(savedBuildHistory), 0)
 
-// The car editor's paste button: read a shared build (a link or LDraw text)
-// from the clipboard. The browser may refuse (no permission, no API, an
-// insecure page); the editor then says so and the text field still works.
-ports?.readClipboard?.subscribe(async () => {
-  if (!navigator.clipboard?.readText) {
-    ports?.clipboardReadFailed?.send('unsupported')
-    return
-  }
-  try {
-    const text = await navigator.clipboard.readText()
-    ports?.clipboardRead?.send(String(text ?? ''))
-  } catch (err) {
-    ports?.clipboardReadFailed?.send(err?.name === 'NotAllowedError' ? 'denied' : 'failed')
-  }
-})
-
-// The share dialog's BrickLink Studio download: a .io archive holding the
-// build as model.ldr (the same archive Brick Play downloads).
-ports?.downloadStudioIo?.subscribe(({ filename, ldrText }) => {
-  const zipData = zipSync({ 'model.ldr': strToU8(String(ldrText ?? '')) })
-  const blob = new Blob([zipData], { type: 'application/octet-stream' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename || 'car.io'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
-})
-
-// Escape closes the camera's QR scanner (the shared runtime's overlay has its
-// own close button and backdrop, but no key). It is caught before the
-// editor's own Escape, which would otherwise also act under the scanner.
-window.addEventListener(
-  'keydown',
-  (event) => {
-    if (event.key !== 'Escape') return
-    const scanner = document.getElementById('brick-qr-scanner-modal')
-    if (scanner && scanner.style.display !== 'none') {
-      event.stopImmediatePropagation()
-      event.preventDefault()
-      qrScanner?.close()
-    }
-  },
-  true,
-)
+setupBuilderShare(ports, { defaultIoFilename: 'car.io', qrScanner })
+initFocusTrap()
 
 if (safeMode) {
   setTimeout(() => ports?.safeModeChanged?.send(true), 0)

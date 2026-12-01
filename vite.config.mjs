@@ -4,7 +4,7 @@ import { defineConfig, loadEnv } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import elmTailwind from 'elm-tailwind-classes/vite'
 import elm from 'vite-plugin-elm'
-import { elmWebglBufferCache } from './webgl-kernel-patch.mjs'
+import { elmWebglBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-kernel-patch.mjs'
 
 const candidateRoots = [
   path.resolve(import.meta.dirname, '../brick-catalog/dist'),

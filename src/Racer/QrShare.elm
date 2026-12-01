@@ -1,41 +1,34 @@
 module Racer.QrShare exposing
-    ( QrCode(..)
+    ( QrCode
+    , ScanRejection(..)
     , defaultShareBase
     , maxQrLength
+    , parseScanned
     , qrCode
+    , scanConfig
     , shareUrl
     )
 
-{-| Showing a build as a QR code, so it moves from one device to another: the
-car editor's share dialog shows the build link as a QR code (`qrCode`), and
-the other device scans it (the garage's and the editor's camera button, or the
-phone's own camera app).
-
-The QR code holds the page link with the build, `https://.../#b/<base64url>`
-(`shareUrl`), so the phone's own camera app opens it too. It is drawn with
-`pablohirafuji/elm-qrcode` at error correction level Low, the level that holds
-the most: the code is read off a screen, not a worn sticker.
-
-A big build makes a dense code that a phone camera cannot read off a screen,
-or no code at all. A link longer than `maxQrLength` characters is not drawn
-(`TooLong`); the player copies the link instead.
-
-The same as Brick Sails' `Sails.QrShare` (its showing half).
-
+{-| Showing and scanning build QR codes (`Game.QrShare`) for Brick Racer:
+encodes a car build link up to `maxQrLength` and validates scanned QR codes,
+turning away Brick Sails links (`SailsLink`), Brick Play links (`PlayLink`),
+room invitations (`RoomLink`), and non-build text (`NotABuildLink`).
 -}
 
-import QRCode
+import Game.QrShare as Shared
 
 
-{-| The longest link drawn as a QR code: 1273 characters, the byte-mode
-capacity of a version 25 code (117 × 117 modules) at error correction level
-Low (ISO/IEC 18004, the table of data capacities). The format goes up to
-version 40 (2953 bytes at Low), but codes past version 25 are too dense to
-read reliably with a phone camera pointed at a screen.
+{-| Maximum link length drawn as a QR code: 1273 characters (version 25 Low).
 -}
 maxQrLength : Int
 maxQrLength =
-    1273
+    Shared.maxQrLength
+
+
+{-| The QR code of a link, or `TooLong` with its character count.
+-}
+type alias QrCode =
+    Shared.QrCode
 
 
 {-| The page the link opens when the app does not know its own address.
@@ -45,53 +38,54 @@ defaultShareBase =
     "https://pienajot.palikkaharrastajat.fi/"
 
 
-{-| The QR code of a link, or why there is none: the link is longer than
-`maxQrLength` (its length is given), or the encoder refused it.
+{-| Configuration for filtering scanned QR codes for Brick Racer.
 -}
-type QrCode
-    = QrReady QRCode.QRCode
-    | TooLong Int
+scanConfig : Shared.ScanConfig
+scanConfig =
+    { otherGameHosts = [ ( "ohoi.", "sails" ) ] }
 
 
-{-| The page link of a build hash (`#b/...`, from `Racer.Ingest.encodeBuildLink`)
-on the page at `base` (any old hash of `base` is dropped). An empty base is
-the public site.
+{-| Why a scanned code is not opened as a car build.
+-}
+type ScanRejection
+    = SailsLink
+    | PlayLink
+    | RoomLink
+    | NotABuildLink
+
+
+{-| The page link of a build hash (`#b/...`) on `base`. An empty base uses
+`defaultShareBase`.
 -}
 shareUrl : String -> String -> String
-shareUrl base hash =
-    let
-        page =
-            case String.split "#" (String.trim base) of
-                first :: _ ->
-                    first
-
-                [] ->
-                    ""
-    in
-    (if String.isEmpty page then
-        defaultShareBase
-
-     else
-        page
-    )
-        ++ hash
+shareUrl =
+    Shared.shareUrl defaultShareBase
 
 
-{-| The QR code of `link`, unless it is too long to scan.
+{-| Encode `link` as a QR code, unless it is too long to scan.
 -}
 qrCode : String -> QrCode
-qrCode link =
-    let
-        length =
-            String.length link
-    in
-    if length > maxQrLength then
-        TooLong length
+qrCode =
+    Shared.qrCode
 
-    else
-        case QRCode.fromStringWith QRCode.Low link of
-            Ok code ->
-                QrReady code
 
-            Err _ ->
-                TooLong length
+{-| Extract `#b/...` or `#model=...` (without `map=`) from a scanned QR code,
+rejecting Brick Sails, Brick Play, room invitations, and other text.
+-}
+parseScanned : String -> Result ScanRejection String
+parseScanned raw =
+    case Shared.parseScanned scanConfig raw of
+        Ok hash ->
+            Ok hash
+
+        Err (Shared.OtherGameLink _) ->
+            Err SailsLink
+
+        Err Shared.PlayLink ->
+            Err PlayLink
+
+        Err Shared.RoomLink ->
+            Err RoomLink
+
+        Err Shared.NotABuildLink ->
+            Err NotABuildLink
