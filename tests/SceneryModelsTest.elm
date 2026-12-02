@@ -345,7 +345,7 @@ verifySceneryPropDetailOptions =
                 , \_ -> Expect.equal Geometry.FullStuds (Scenery.propDetailOptions "3001.dat").studs
                 , \_ -> Expect.equal True (Scenery.propDetailOptions "3004.dat").includeHollows
                 , \_ ->
-                    Dict.get "pitGarage" refreshed.props
+                    Dict.get "pitGarage" refreshed.props.models
                         |> Maybe.map (\p -> ( p.triangleCount < fullGarage.triangleCount, p.scene.bfcCertified ))
                         |> Expect.equal (Just ( True, True ))
                 , \_ ->
@@ -353,7 +353,7 @@ verifySceneryPropDetailOptions =
                         fullBrick =
                             BrickProps.build (BrickModels.singlePart "3001.dat") cache
                     in
-                    Dict.get "3001.dat" refreshed.props
+                    Dict.get "3001.dat" refreshed.props.models
                         |> Maybe.map .triangleCount
                         |> Expect.equal (Just fullBrick.triangleCount)
                 ]

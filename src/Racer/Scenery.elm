@@ -42,18 +42,23 @@ import Racer.Types exposing (ObstacleKind(..), TrackObstacle, lduPerMeter, lduTo
 import WebGL
 
 
-{-| The prop models built so far, by name. A model appears once all its
-parts are in the cache; until then the pieces that use it are not drawn.
+{-| The prop models built so far, by name, along with their precomputed 1:1
+base-to-origin model matrices. A model appears once all its parts are in the
+cache; until then the pieces that use it are not drawn.
 -}
 type alias Props =
-    Dict String PropModel
+    { models : Dict String PropModel
+    , fitted : Dict String Mat4
+    }
 
 
 {-| No models yet.
 -}
 empty : Props
 empty =
-    Dict.empty
+    { models = Dict.empty
+    , fitted = Dict.empty
+    }
 
 
 {-| Every model the racer draws: the scenery and the single bricks of the
@@ -111,8 +116,31 @@ propDetailOptions name =
 still to fetch (marked as loading in the returned cache).
 -}
 refresh : PartCache -> Props -> { props : Props, cache : PartCache, fetch : List String }
-refresh =
-    BrickProps.refreshWith propDetailOptions sources
+refresh cache props =
+    let
+        result =
+            BrickProps.refreshWith propDetailOptions sources cache props.models
+
+        fitted =
+            if Dict.size result.props == Dict.size props.models then
+                props.fitted
+
+            else
+                Dict.foldl
+                    (\name prop acc ->
+                        if Dict.member name acc then
+                            acc
+
+                        else
+                            Dict.insert name (fit1to1 prop) acc
+                    )
+                    props.fitted
+                    result.props
+    in
+    { props = { models = result.props, fitted = fitted }
+    , cache = result.cache
+    , fetch = result.fetch
+    }
 
 
 
@@ -134,95 +162,91 @@ fit1to1 prop =
     BrickProps.fitHeight (s * h) prop
 
 
-{-| Which model a scenery piece is drawn with, and how it is fitted to the
-piece's size (base on the ground, in metres). Leafy trees turn dark orange
-in autumn and pines wear snow caps in winter.
+{-| Which model a scenery piece is drawn with (at 1:1 vehicle scale, base on the
+ground). Leafy trees turn dark orange in autumn and pines wear snow caps in
+winter.
 -}
-modelFor : Season -> TrackObstacle -> ( String, PropModel -> Mat4 )
-modelFor season obs =
+modelNameFor : Season -> TrackObstacle -> String
+modelNameFor season obs =
     case obs.kind of
         LeafyTree ->
-            ( if season == Autumn then
+            if season == Autumn then
                 "autumnLeafyTree"
 
-              else
+            else
                 "leafyTree"
-            , fit1to1
-            )
 
         PineTree ->
-            ( if season == Winter then
+            if season == Winter then
                 "snowyPineTree"
 
-              else
+            else
                 "pineTree"
-            , fit1to1
-            )
 
         PalmTree ->
-            ( "palmTree", fit1to1 )
+            "palmTree"
 
         Bush ->
-            ( "bush", fit1to1 )
+            "bush"
 
         FenceSection ->
-            ( "fence", fit1to1 )
+            "fence"
 
         Rock ->
-            ( "rock", fit1to1 )
+            "rock"
 
         Signpost ->
-            ( "signpost", fit1to1 )
+            "signpost"
 
         HayBale ->
             if obs.heightM > 1.2 then
-                ( "hayStack", fit1to1 )
+                "hayStack"
 
             else
-                ( "hayBale", fit1to1 )
+                "hayBale"
 
         Cottage ->
-            ( "cottage", fit1to1 )
+            "cottage"
 
         Barn ->
-            ( "barn", fit1to1 )
+            "barn"
 
         Crate ->
             if obs.heightM > 1.2 then
-                ( "crateStack", fit1to1 )
+                "crateStack"
 
             else
-                ( "crate", fit1to1 )
+                "crate"
 
         Barrel ->
-            ( "barrels", fit1to1 )
+            "barrels"
 
         GardenGnome ->
-            ( "gnome", fit1to1 )
+            "gnome"
 
         BrickWall ->
-            ( "brickWall", fit1to1 )
+            "brickWall"
 
         BrickPallet ->
-            ( "brickPallet", fit1to1 )
+            "brickPallet"
 
         TileStack ->
-            ( "tileStack", fit1to1 )
+            "tileStack"
 
         BrickGate ->
-            ( "brickGate", fit1to1 )
+            "brickGate"
 
         SlopeBlock ->
-            ( "slopeBlock", fit1to1 )
+            "slopeBlock"
 
         CountdownBoard ->
-            ( "countdownBoard", fit1to1 )
+            "countdownBoard"
 
         Chalet ->
-            ( "chalet", fit1to1 )
+            "chalet"
 
         PitGarage ->
-            ( "pitGarage", fit1to1 )
+            "pitGarage"
 
 
 noTint : Vec4
@@ -246,9 +270,6 @@ obstacleEntities season v inView props obstacles =
     List.concatMap
         (\obs ->
             let
-                ( name, fit ) =
-                    modelFor season obs
-
                 dist =
                     Vec3.distance v.eye obs.position
 
@@ -262,17 +283,21 @@ obstacleEntities season v inView props obstacles =
                 []
 
             else
-                case Dict.get name props of
-                    Just prop ->
+                let
+                    name =
+                        modelNameFor season obs
+                in
+                case ( Dict.get name props.models, Dict.get name props.fitted ) of
+                    ( Just prop, Just fitMat ) ->
                         let
                             world =
                                 Mat4.makeTranslate obs.position
                                     |> (\m -> Mat4.mul m (Mat4.makeRotate obs.yaw (vec3 0 1 0)))
-                                    |> (\m -> Mat4.mul m (fit prop))
+                                    |> (\m -> Mat4.mul m fitMat)
                         in
                         BrickProps.draw v world noTint (edgeWidthAt dist) prop
 
-                    Nothing ->
+                    _ ->
                         []
         )
         obstacles
@@ -347,7 +372,7 @@ archEntities v inView props spots =
                     }
                     |> List.concatMap
                         (\b ->
-                            case Dict.get b.part props of
+                            case Dict.get b.part props.models of
                                 Just prop ->
                                     BrickProps.draw v (Mat4.mul frame b.transform) (tintOf b.color) edges prop
 
@@ -392,7 +417,7 @@ debrisEntities v props pieces =
                             _ ->
                                 "6141.dat"
                 in
-                case Dict.get partFile props of
+                case Dict.get partFile props.models of
                     Just prop ->
                         let
                             fade =
