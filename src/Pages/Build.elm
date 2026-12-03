@@ -1940,7 +1940,7 @@ bottomPanel model =
 
 dockHeight : Int
 dockHeight =
-    126
+    144
 
 
 {-| Height of the full catalog panel, shown above the palette row while open.
