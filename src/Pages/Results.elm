@@ -10,8 +10,10 @@ module Pages.Results exposing
 import DesignTokens.Colors as Brand
 import FeatherIcons
 import Game.MapParams exposing (MapParams)
-import Html exposing (Html, div, h1, h2, span, text)
+import Game.XboxHints as XboxHints exposing (Button(..))
+import Html exposing (Html, button, div, h1, h2, span, text)
 import Html.Attributes as Attr
+import Html.Events exposing (onClick)
 import I18n exposing (Language)
 import Racer.I18n as RI18n
 import Racer.Leaderboard as Leaderboard exposing (Leaderboard)
@@ -34,6 +36,7 @@ type alias ResultsViewData =
     , isNewBest : Bool
     , leaderboard : Leaderboard
     , shareCopiedNotice : Bool
+    , xboxConnected : Bool
     }
 
 
@@ -156,17 +159,89 @@ view data actions =
                 text ""
 
             -- Action Buttons
-            , div [ Attr.attribute "data-testid" "results-actions", Tw.classes [ Tw.flex, Tw.justify_center, Tw.pt Th.s2 ] ]
-                [ Button.primaryOnDark actions.onBackToMenu
-                    (case lang of
-                        I18n.Fi ->
-                            "Palaa päävalikkoon"
+            , div [ Attr.attribute "data-testid" "results-actions", Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.items_center, Tw.justify_center, Tw.gap Th.s3, Tw.pt Th.s2 ] ]
+                (if data.xboxConnected then
+                    [ xboxActionButton BtnA
+                        actions.onRaceAgain
+                        (case lang of
+                            I18n.Fi ->
+                                "Uusi kisa"
 
-                        I18n.En ->
-                            "Return to Main Menu"
-                    )
-                ]
+                            I18n.En ->
+                                "Race Again"
+                        )
+                        True
+                    , xboxActionButton BtnY
+                        actions.onNewMap
+                        (case lang of
+                            I18n.Fi ->
+                                "Uusi rata"
+
+                            I18n.En ->
+                                "New Map"
+                        )
+                        False
+                    , xboxActionButton BtnX
+                        actions.onInspectGarage
+                        (RI18n.openBuilderButton lang)
+                        False
+                    , xboxActionButton BtnB
+                        actions.onBackToMenu
+                        (case lang of
+                            I18n.Fi ->
+                                "Palaa päävalikkoon"
+
+                            I18n.En ->
+                                "Return to Main Menu"
+                        )
+                        False
+                    ]
+
+                 else
+                    [ Button.primaryOnDark actions.onBackToMenu
+                        (case lang of
+                            I18n.Fi ->
+                                "Palaa päävalikkoon"
+
+                            I18n.En ->
+                                "Return to Main Menu"
+                        )
+                    ]
+                )
             ]
+        ]
+
+
+xboxActionButton : Button -> msg -> String -> Bool -> Html msg
+xboxActionButton btn clickMsg labelStr isPrimary =
+    button
+        [ Attr.type_ "button"
+        , onClick clickMsg
+        , Tw.classes [ Tw.flex, Tw.items_center, Tw.gap Th.s2, Tw.px Th.s4, Tw.py Th.s2_dot_5, Tw.rounded_xl, Tw.font_bold, Tw.text_sm, Tw.cursor_pointer ]
+        , Attr.style "background"
+            (if isPrimary then
+                Brand.legoYellow
+
+             else
+                "rgba(255, 255, 255, 0.1)"
+            )
+        , Attr.style "color"
+            (if isPrimary then
+                Brand.legoBlack
+
+             else
+                Brand.legoWhite
+            )
+        , Attr.style "border"
+            (if isPrimary then
+                "1px solid " ++ Brand.legoYellow
+
+             else
+                "1px solid rgba(255, 255, 255, 0.25)"
+            )
+        ]
+        [ XboxHints.badgeSmall btn
+        , span [] [ text labelStr ]
         ]
 
 

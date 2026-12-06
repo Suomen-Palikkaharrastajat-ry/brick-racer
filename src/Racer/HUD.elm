@@ -19,6 +19,7 @@ import Char
 import DesignTokens.Colors as Brand
 import FeatherIcons
 import Game.MapParams as Map exposing (MapParams)
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick)
@@ -70,6 +71,7 @@ type alias HudViewData =
     , touchTuckHeld : Bool
     , touchDriftHeld : Bool
     , steerBrakeActive : Bool
+    , xboxConnected : Bool
     }
 
 
@@ -149,7 +151,7 @@ viewTopBar data actions =
     div [ Attr.attribute "data-testid" "hud-top-bar", Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_between, Tw.w_full ] ]
         [ div [ Tw.classes [ Tw.flex, Tw.items_center ] ]
             [ if carStopped data then
-                hudIconBtn actions.onGoMenu FeatherIcons.logOut (RI18n.exitRaceLabel data.language)
+                hudIconBtnWith actions.onGoMenu data.xboxConnected BtnView FeatherIcons.logOut (RI18n.exitRaceLabel data.language)
 
               else
                 text ""
@@ -169,7 +171,9 @@ viewToolbar data actions =
                 RI18n.audioUnmutedLabel data.language
     in
     div [ Attr.attribute "data-testid" "hud-toolbar", Tw.classes [ Tw.pointer_events_auto, Tw.flex, Tw.items_center, Tw.gap Th.s2 ] ]
-        [ hudIconBtn actions.onToggleAudio
+        [ hudIconBtnWith actions.onToggleAudio
+            data.xboxConnected
+            BtnL3
             (if data.audioMuted then
                 FeatherIcons.volumeX
 
@@ -191,8 +195,8 @@ touchPadsVisible data =
 
 {-| Icon-only toolbar button; the label is kept for screen readers and tooltips.
 -}
-hudIconBtn : msg -> FeatherIcons.Icon -> String -> Html msg
-hudIconBtn clickMsg ic labelText =
+hudIconBtnWith : msg -> Bool -> Button -> FeatherIcons.Icon -> String -> Html msg
+hudIconBtnWith clickMsg xboxConnected btn ic labelText =
     button
         [ Attr.type_ "button"
         , onClick clickMsg
@@ -210,7 +214,7 @@ hudIconBtn clickMsg ic labelText =
         , Attr.style "color" "#ffffff"
         , Attr.style "pointer-events" "auto"
         ]
-        [ ic |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [] ]
+        [ XboxHints.hintOrIcon xboxConnected btn (ic |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml []) ]
 
 
 speedKmh : PhysicsState -> Float

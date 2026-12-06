@@ -281,6 +281,7 @@ type alias Model =
     , tiltPitch : TiltPitch.Pitch
     , gamepad1 : Gamepad.Pad
     , gamepad2 : Gamepad.Pad
+    , garageFocus : Garage.GarageFocus
     , shareCopiedNotice : Bool
     , raceMode : RaceMode
     , playerModeTab : Garage.PlayerModeTab
@@ -569,6 +570,7 @@ init flags =
                 , tiltPitch = TiltPitch.init
                 , gamepad1 = Gamepad.init
                 , gamepad2 = Gamepad.init
+                , garageFocus = Garage.FocusRace
                 , shareCopiedNotice = False
                 , raceMode = SinglePlayer
                 , playerModeTab = Garage.HotSeatTab
@@ -1930,41 +1932,194 @@ handleGamepadUpdate raw model =
             ( nextPad, edges ) =
                 Gamepad.update raw model.gamepad1
 
+            xbox1 =
+                Gamepad.isConnected nextPad
+
             m1 =
                 { model | gamepad1 = nextPad }
+
+            nextCycle options current =
+                case options of
+                    [] ->
+                        current
+
+                    first :: _ ->
+                        let
+                            go list =
+                                case list of
+                                    x :: y :: rest ->
+                                        if x == current then
+                                            y
+
+                                        else
+                                            go (y :: rest)
+
+                                    _ ->
+                                        first
+                        in
+                        go options
         in
         case m1.page of
             SetupPage _ ->
-                if not m1.editingSeed && (edges.a || edges.start) then
-                    update GarageToRace m1
-
-                else
+                if m1.editingSeed then
                     ( m1, Cmd.none )
 
-            RacePage race ->
-                let
-                    stopped =
-                        Vec3.length race.physics.velocity * 3.6 < 1.0
-                in
-                case
-                    GamepadControl.raceAction
-                        { lost = race.graphics.lost
-                        , gaveUp = GraphicsLoss.gaveUp race.graphics
-                        , stopped = stopped
-                        }
-                        edges
-                of
-                    GamepadControl.Respawn ->
-                        update RespawnCheckpoint m1
+                else
+                    let
+                        focusOrder =
+                            [ Garage.FocusBuild, Garage.FocusRace ]
+                                ++ (if m1.raceMode == SplitScreenTwoPlayer then
+                                        [ Garage.FocusSlotP1, Garage.FocusSlotP2 ]
 
-                    GamepadControl.Restart ->
-                        update RestartRace m1
+                                    else
+                                        []
+                                   )
+                                ++ [ Garage.FocusRandomSeed, Garage.FocusBiome, Garage.FocusSeason, Garage.FocusWeather ]
+                                ++ (if m1.multiplayer == Nothing && m1.playerModeTab == Garage.HotSeatTab then
+                                        [ Garage.FocusMode1P, Garage.FocusMode2P ]
 
-                    GamepadControl.ExitToGarage ->
-                        update BackToMenu m1
+                                    else
+                                        []
+                                   )
+                                ++ [ Garage.FocusAudio ]
 
-                    GamepadControl.NoRaceAction ->
+                        moveFocus dir =
+                            let
+                                curIdx =
+                                    focusOrder
+                                        |> List.indexedMap Tuple.pair
+                                        |> List.filter (\( _, f ) -> f == m1.garageFocus)
+                                        |> List.head
+                                        |> Maybe.map Tuple.first
+                                        |> Maybe.withDefault 0
+
+                                len =
+                                    max 1 (List.length focusOrder)
+
+                                nextFocus =
+                                    focusOrder
+                                        |> List.drop (modBy len (curIdx + dir))
+                                        |> List.head
+                                        |> Maybe.withDefault Garage.FocusRace
+                            in
+                            ( { m1 | garageFocus = nextFocus }, Cmd.none )
+
+                        activateFocused =
+                            case m1.garageFocus of
+                                Garage.FocusBuild ->
+                                    update OpenBuilder m1
+
+                                Garage.FocusRace ->
+                                    if m1.multiplayer /= Nothing then
+                                        update StartMultiplayerCountdown m1
+
+                                    else
+                                        update GarageToRace m1
+
+                                Garage.FocusRandomSeed ->
+                                    update RandomSeed m1
+
+                                Garage.FocusBiome ->
+                                    update (PickBiome (Exactly (nextCycle Map.allBiomes m1.map.biome))) m1
+
+                                Garage.FocusSeason ->
+                                    update (PickSeason (Exactly (nextCycle Map.allSeasons m1.map.season))) m1
+
+                                Garage.FocusWeather ->
+                                    update (PickWeather (Exactly (nextCycle (Map.allowedWeathers m1.map.biome m1.map.season) m1.map.weather))) m1
+
+                                Garage.FocusMode1P ->
+                                    update (SetRaceMode SinglePlayer) m1
+
+                                Garage.FocusMode2P ->
+                                    update (SetRaceMode SplitScreenTwoPlayer) m1
+
+                                Garage.FocusSlotP1 ->
+                                    update (SelectPlayerSlot Garage.SlotPlayer1) m1
+
+                                Garage.FocusSlotP2 ->
+                                    update (SelectPlayerSlot Garage.SlotPlayer2) m1
+
+                                Garage.FocusAudio ->
+                                    update ToggleAudioMute m1
+                    in
+                    if edges.start then
+                        if m1.multiplayer /= Nothing then
+                            update StartMultiplayerCountdown m1
+
+                        else
+                            update GarageToRace m1
+
+                    else if edges.x then
+                        update OpenBuilder m1
+
+                    else if edges.y then
+                        update RandomSeed m1
+
+                    else if edges.back then
+                        update ToggleAudioMute m1
+
+                    else if edges.lb then
+                        if m1.raceMode == SplitScreenTwoPlayer then
+                            update (SelectPlayerSlot Garage.SlotPlayer1) m1
+
+                        else
+                            update (SetRaceMode SinglePlayer) m1
+
+                    else if edges.rb then
+                        if m1.raceMode == SplitScreenTwoPlayer then
+                            update (SelectPlayerSlot Garage.SlotPlayer2) m1
+
+                        else
+                            update (SetRaceMode SplitScreenTwoPlayer) m1
+
+                    else if edges.b then
+                        if m1.multiplayer /= Nothing then
+                            update LeaveMultiplayerRoom m1
+
+                        else
+                            ( { m1 | garageFocus = Garage.FocusRace }, Cmd.none )
+
+                    else if Gamepad.navLeft edges || Gamepad.navUp edges then
+                        moveFocus -1
+
+                    else if Gamepad.navRight edges || Gamepad.navDown edges then
+                        moveFocus 1
+
+                    else if edges.a then
+                        activateFocused
+
+                    else
                         ( m1, Cmd.none )
+
+            RacePage race ->
+                if edges.l3 then
+                    update ToggleAudioMute m1
+
+                else
+                    let
+                        stopped =
+                            Vec3.length race.physics.velocity * 3.6 < 1.0
+                    in
+                    case
+                        GamepadControl.raceAction
+                            { lost = race.graphics.lost
+                            , gaveUp = GraphicsLoss.gaveUp race.graphics
+                            , stopped = stopped
+                            }
+                            edges
+                    of
+                        GamepadControl.Respawn ->
+                            update RespawnCheckpoint m1
+
+                        GamepadControl.Restart ->
+                            update RestartRace m1
+
+                        GamepadControl.ExitToGarage ->
+                            update BackToMenu m1
+
+                        GamepadControl.NoRaceAction ->
+                            ( m1, Cmd.none )
 
             FinishLeaderboardPage _ ->
                 if edges.a || edges.start then
@@ -1973,14 +2128,24 @@ handleGamepadUpdate raw model =
                 else if edges.b || edges.back then
                     update BackToMenu m1
 
+                else if edges.x then
+                    update InspectInGarage m1
+
                 else if edges.y then
                     update NewMap m1
 
                 else
                     ( m1, Cmd.none )
 
-            BuildPage _ ->
-                ( m1, Cmd.none )
+            BuildPage build ->
+                let
+                    syncedBuild =
+                        Build.setXboxConnected xbox1 build
+
+                    ( nextBuild, buildCmd, outcome ) =
+                        Build.handleGamepad raw edges syncedBuild
+                in
+                buildOutcome syncedBuild nextBuild buildCmd outcome { m1 | buildHistory = Build.history nextBuild }
 
     else if raw.slot == 1 then
         let
@@ -2002,8 +2167,18 @@ stepFrame deltaMs model =
     case model.page of
         SetupPage garage ->
             let
-                nextCam =
+                pad =
+                    Gamepad.state model.gamepad1
+
+                baseCam =
                     RacerCamera.updateGarageCamera dt garage.camera
+
+                nextCam =
+                    if pad.connected && (abs pad.rightX > 0.05 || abs pad.rightY > 0.05) then
+                        Camera.orbitBy (-pad.rightX * dt * 2.2) (pad.rightY * dt * 1.4) baseCam
+
+                    else
+                        baseCam
 
                 nextSpin =
                     garage.wheelPreviewSpin + dt * 2.8
@@ -2018,6 +2193,18 @@ stepFrame deltaMs model =
               }
             , Cmd.none
             )
+
+        BuildPage build ->
+            let
+                pad =
+                    Gamepad.state model.gamepad1
+
+                ticked =
+                    build
+                        |> Build.setXboxConnected (Gamepad.isConnected model.gamepad1)
+                        |> Build.tickGamepad dt pad
+            in
+            ( { model | page = BuildPage ticked }, Cmd.none )
 
         RacePage race ->
             let
@@ -4481,6 +4668,13 @@ subscriptions model =
                 RacePage _ ->
                     Browser.Events.onAnimationFrameDelta AnimationFrame
 
+                BuildPage _ ->
+                    if Gamepad.isConnected model.gamepad1 then
+                        Browser.Events.onAnimationFrameDelta AnimationFrame
+
+                    else
+                        Sub.none
+
                 _ ->
                     Sub.none
 
@@ -4582,6 +4776,8 @@ view model =
                 , activeSlot = model.activeSlot
                 , playerOneTitle = model.playerOneCar |> Maybe.map .title |> Maybe.withDefault garage.title
                 , playerTwoTitle = model.playerTwoCar.title
+                , xboxConnected = Gamepad.isConnected model.gamepad1
+                , xboxFocus = Just model.garageFocus
                 }
                 { onOpenBuilder = OpenBuilder
                 , onStartRace = GarageToRace
@@ -4676,6 +4872,7 @@ view model =
                                     , touchTuckHeld = False
                                     , touchDriftHeld = False
                                     , steerBrakeActive = False
+                                    , xboxConnected = Gamepad.isConnected model.gamepad2
                                     }
                                 }
                             )
@@ -4715,6 +4912,7 @@ view model =
                         , touchTuckHeld = model.touch.tuck
                         , touchDriftHeld = model.touch.drift
                         , steerBrakeActive = TouchBrake.braking model.touch.steerTouch
+                        , xboxConnected = Gamepad.isConnected model.gamepad1
                         }
                         { onGoMenu = BackToMenu
                         , onRespawnCheckpoint = RespawnCheckpoint
@@ -4753,7 +4951,7 @@ view model =
                         ]
 
         BuildPage build ->
-            Html.map BuildMsg (Build.view build)
+            Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad1) build))
 
         FinishLeaderboardPage res ->
             Results.view
@@ -4767,6 +4965,7 @@ view model =
                 , isNewBest = res.isNewBest
                 , leaderboard = model.leaderboard
                 , shareCopiedNotice = model.shareCopiedNotice
+                , xboxConnected = Gamepad.isConnected model.gamepad1
                 }
                 { onRaceAgain = RestartRace
                 , onNewMap = NewMap
@@ -4909,7 +5108,7 @@ openBuilder maybeBase doc model =
                 }
                 maybeBase
                 doc
-                |> Tuple.mapFirst (Build.setPartCacheAndIndex model.partCache model.partIndex >> Build.setHistory model.buildHistory >> Build.setShareBase model.baseUrl)
+                |> Tuple.mapFirst (Build.setPartCacheAndIndex model.partCache model.partIndex >> Build.setHistory model.buildHistory >> Build.setShareBase model.baseUrl >> Build.setXboxConnected (Gamepad.isConnected model.gamepad1))
 
         hashCmd =
             GamePorts.setUrlHash (Ingest.encodeGarageHash model.map doc)

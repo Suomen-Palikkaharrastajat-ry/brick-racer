@@ -21,6 +21,7 @@ import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.Grid as Grid
 import Game.Multiplayer as Multiplayer exposing (RemotePlayer, Role(..), RoomState, RoomStatus(..))
 import Game.MultiplayerUI as MultiplayerUI
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick)
@@ -540,7 +541,7 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
             , { spec = p1Spec, meshes = p1Meshes, physics = p1Physics }
             ]
 
-        playerBadge placement label colorStr keyStr =
+        playerBadge xboxConnected placement label colorStr keyStr =
             div
                 (placement
                     ++ [ Tw.classes [ Tw.flex, Tw.items_center, Tw.gap Th.s1_dot_5, Tw.px Th.s2_dot_5, Tw.py Th.s1, Tw.rounded_lg, Tw.border, Tw.shadow_lg ]
@@ -556,7 +557,9 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
                     ]
                     []
                 , span [ Tw.classes [ Tw.text_xs, Tw.font_black, Tw.text_simple Th.white ] ] [ text label ]
-                , span [ Tw.classes [ Tw.text_xs, Tw.font_mono ], Attr.style "color" "#94a3b8" ] [ text ("[" ++ keyStr ++ "]") ]
+                , XboxHints.smallHintOrIcon xboxConnected
+                    BtnLS
+                    (span [ Tw.classes [ Tw.text_xs, Tw.font_mono ], Attr.style "color" "#94a3b8" ] [ text ("[" ++ keyStr ++ "]") ])
                 ]
 
         -- Side by side, each badge floats in its view's top-left corner. Stacked
@@ -568,7 +571,7 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
 
         viewHalfHud hudData label colorStr keyStr =
             if isWide then
-                [ playerBadge
+                [ playerBadge hudData.xboxConnected
                     [ Tw.classes [ Tw.absolute, Tw.z_20 ]
                     , Attr.style "top" "0.75rem"
                     , Attr.style "left" "0.75rem"
@@ -581,7 +584,7 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
 
             else
                 [ HUD.viewHudOverlayWith
-                    { belowTopBar = [ playerBadge [ Tw.classes [ Tw.self_start ] ] label colorStr keyStr ]
+                    { belowTopBar = [ playerBadge hudData.xboxConnected [ Tw.classes [ Tw.self_start ] ] label colorStr keyStr ]
                     , aboveFooter = []
                     }
                     hudData

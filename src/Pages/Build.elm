@@ -4,6 +4,7 @@ module Pages.Build exposing
     , Msg(..)
     , Outcome(..)
     , document
+    , handleGamepad
     , history
     , init
     , modalKeyDecoder
@@ -13,7 +14,9 @@ module Pages.Build exposing
     , setLanguage
     , setPartCacheAndIndex
     , setShareBase
+    , setXboxConnected
     , subscriptions
+    , tickGamepad
     , update
     , view
     )
@@ -49,10 +52,12 @@ import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
 import Game.BuildHistory as BuildHistory exposing (History)
+import Game.Gamepad as Gamepad
 import Game.Modal as Modal
 import Game.ModelPreview as ModelPreview
 import Game.MoveMode as MoveMode exposing (StepSize(..))
 import Game.Ports as GamePorts
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h3, input, span, text, textarea)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick, onInput, onMouseLeave)
@@ -140,6 +145,8 @@ type alias Model =
       shareQr : Maybe ( String, QrShare.QrCode )
     , shareCopied : Bool
     , shareBase : String
+    , xboxConnected : Bool
+    , drawerCursor : Int
     }
 
 
@@ -270,6 +277,8 @@ init config maybeBase doc =
             , shareQr = Nothing
             , shareCopied = False
             , shareBase = QrShare.defaultShareBase
+            , xboxConnected = False
+            , drawerCursor = 0
             }
 
         ( sized, sizeCmd ) =
@@ -1657,7 +1666,16 @@ topBar model =
                    , Attr.title (tr lang "To the garage" "Talliin")
                    ]
             )
-            [ FeatherIcons.check |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [] ]
+            [ XboxHints.smallHintOrIcon model.xboxConnected
+                BtnStart
+                (FeatherIcons.check |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [])
+            ]
+        , if model.xboxConnected then
+            div [ Attr.style "flex-shrink" "0", Attr.style "display" "flex", Attr.style "align-items" "center" ]
+                [ XboxHints.badgeSmall BtnLB ]
+
+          else
+            text ""
         , div
             [ Attr.attribute "data-testid" "topbar-tabs"
             , Attr.style "display" "flex"
@@ -1679,8 +1697,14 @@ topBar model =
             , tabBtn ShareTab (RI18n.shareTab lang) FeatherIcons.share2
             , tabBtn ReviewTab (RI18n.reviewTab lang) FeatherIcons.award
             ]
+        , if model.xboxConnected then
+            div [ Attr.style "flex-shrink" "0", Attr.style "display" "flex", Attr.style "align-items" "center" ]
+                [ XboxHints.badgeSmall BtnRB ]
+
+          else
+            text ""
         , div [ Attr.style "margin-left" "auto", Attr.style "display" "flex", Attr.style "align-items" "center", Attr.style "gap" "4px" ]
-            [ iconButton (tr lang "Show the whole car" "Näytä koko auto") FeatherIcons.maximize (Just FitView)
+            [ iconButton model (tr lang "Show the whole car" "Näytä koko auto") (Just BtnR3) FeatherIcons.maximize (Just FitView)
             ]
         ]
 
@@ -2114,7 +2138,7 @@ partControls model =
         onBase =
             baseSelected model
 
-        modelToolBtn label icon maybeMsg =
+        modelToolBtn label maybeXboxBtn icon maybeMsg =
             let
                 enabled =
                     maybeMsg /= Nothing
@@ -2126,6 +2150,9 @@ partControls model =
 
                         Nothing ->
                             []
+
+                baseIcon =
+                    icon |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []
             in
             button
                 ([ Attr.type_ "button"
@@ -2179,7 +2206,13 @@ partControls model =
                  ]
                     ++ clickAttrs
                 )
-                [ icon |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [] ]
+                [ case maybeXboxBtn of
+                    Just btn ->
+                        XboxHints.smallHintOrIcon model.xboxConnected btn baseIcon
+
+                    Nothing ->
+                        baseIcon
+                ]
     in
     div
         [ Attr.attribute "data-testid" "modelling-toolbar"
@@ -2191,19 +2224,19 @@ partControls model =
         , Attr.style "gap" "6px"
         , Attr.style "flex-shrink" "0"
         ]
-        [ modelToolBtn (tr lang "Undo" "Kumoa") FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
-        , modelToolBtn (tr lang "Redo" "Tee uudelleen") FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
-        , modelToolBtn (tr lang "Turn left" "Käännä vasemmalle") FeatherIcons.rotateCcw (enabledIf hasSel (Turn TurnLeft))
-        , modelToolBtn (tr lang "Turn right" "Käännä oikealle") FeatherIcons.rotateCw (enabledIf hasSel (Turn TurnRight))
-        , modelToolBtn (tr lang "Raise" "Nosta") FeatherIcons.arrowUp (enabledIf hasSel Raise)
-        , modelToolBtn (tr lang "Lower" "Laske") FeatherIcons.arrowDown (enabledIf hasSel Lower)
+        [ modelToolBtn (tr lang "Undo" "Kumoa") (Just BtnView) FeatherIcons.cornerUpLeft (enabledIf (Core.canUndo model.studio) Undo)
+        , modelToolBtn (tr lang "Redo" "Tee uudelleen") Nothing FeatherIcons.cornerUpRight (enabledIf (Core.canRedo model.studio) Redo)
+        , modelToolBtn (tr lang "Turn left" "Käännä vasemmalle") Nothing FeatherIcons.rotateCcw (enabledIf hasSel (Turn TurnLeft))
+        , modelToolBtn (tr lang "Turn right" "Käännä oikealle") (Just BtnY) FeatherIcons.rotateCw (enabledIf hasSel (Turn TurnRight))
+        , modelToolBtn (tr lang "Raise" "Nosta") (Just BtnRT) FeatherIcons.arrowUp (enabledIf hasSel Raise)
+        , modelToolBtn (tr lang "Lower" "Laske") (Just BtnLT) FeatherIcons.arrowDown (enabledIf hasSel Lower)
         , if model.width >= 640 then
-            modelToolBtn (tr lang "Copy" "Kopioi") FeatherIcons.copy (enabledIf hasSel CopySelected)
+            modelToolBtn (tr lang "Copy" "Kopioi") Nothing FeatherIcons.copy (enabledIf hasSel CopySelected)
 
           else
             text ""
         , if model.width >= 640 then
-            modelToolBtn (tr lang "Paste" "Liitä") FeatherIcons.clipboard (Just PasteSelected)
+            modelToolBtn (tr lang "Paste" "Liitä") Nothing FeatherIcons.clipboard (Just PasteSelected)
 
           else
             text ""
@@ -2214,6 +2247,7 @@ partControls model =
              else
                 tr lang "Delete" "Poista"
             )
+            (Just BtnX)
             FeatherIcons.trash2
             (enabledIf (hasSel && not onBase) DeleteSelected)
         ]
@@ -2356,7 +2390,7 @@ viewBasesDrawer model =
         lang =
             model.language
 
-        renderBaseCard base =
+        renderBaseCard idx base =
             let
                 isCurrent =
                     case model.base of
@@ -2366,37 +2400,42 @@ viewBasesDrawer model =
                         Nothing ->
                             False
 
+                isCursor =
+                    model.xboxConnected && model.drawerCursor == idx
+
                 name =
                     tr lang base.nameEn base.nameFi
             in
             button
-                [ Attr.type_ "button"
-                , onClick (SelectBase base)
-                , Attr.attribute "data-base" base.id
-                , Attr.style "display" "flex"
-                , Attr.style "flex-direction" "column"
-                , Attr.style "gap" "8px"
-                , Attr.style "padding" "10px 12px"
-                , Attr.style "border-radius" "12px"
-                , Attr.style "border"
+                ([ Attr.type_ "button"
+                 , onClick (SelectBase base)
+                 , Attr.attribute "data-base" base.id
+                 , Attr.style "display" "flex"
+                 , Attr.style "flex-direction" "column"
+                 , Attr.style "gap" "8px"
+                 , Attr.style "padding" "10px 12px"
+                 , Attr.style "border-radius" "12px"
+                 , Attr.style "border"
                     (if isCurrent then
                         "2px solid " ++ Brand.legoYellow
 
                      else
                         "1px solid rgba(255, 255, 255, 0.15)"
                     )
-                , Attr.style "background"
+                 , Attr.style "background"
                     (if isCurrent then
                         "rgba(250, 200, 10, 0.16)"
 
                      else
                         "rgba(15, 23, 42, 0.7)"
                     )
-                , Attr.style "color" Brand.legoWhite
-                , Attr.style "cursor" "pointer"
-                , Attr.style "text-align" "left"
-                , Attr.style "touch-action" "manipulation"
-                ]
+                 , Attr.style "color" Brand.legoWhite
+                 , Attr.style "cursor" "pointer"
+                 , Attr.style "text-align" "left"
+                 , Attr.style "touch-action" "manipulation"
+                 ]
+                    ++ cursorOutlineAttrs isCursor
+                )
                 [ cardPicture name
                     (Dict.get (basePreviewKey base) model.previews)
                     (Just ("base-previews/" ++ base.id ++ ".png"))
@@ -2411,7 +2450,7 @@ viewBasesDrawer model =
         [ div [ Attr.style "display" "flex", Attr.style "flex-direction" "column", Attr.style "gap" "10px", Attr.style "height" "100%", Attr.style "overflow-y" "auto" ]
             [ drawerHeading (tr lang "Choose Starter Chassis" "Valitse aloituspohja")
             , div cardGridStyle
-                (List.map renderBaseCard Editor.bases)
+                (List.indexedMap renderBaseCard Editor.bases)
             , drawerHeading (RI18n.buildHistoryHeading lang)
             , historyCards model
             ]
@@ -2495,7 +2534,10 @@ historyCards model =
         lang =
             model.language
 
-        card entry =
+        baseCount =
+            List.length Editor.bases
+
+        card idx entry =
             let
                 baseLabel =
                     Editor.bases
@@ -2506,31 +2548,36 @@ historyCards model =
 
                 isCurrent =
                     entry.code == model.savedCode
+
+                isCursor =
+                    model.xboxConnected && model.drawerCursor == baseCount + idx
             in
             button
-                [ Attr.type_ "button"
-                , onClick (RestoreBuild entry)
-                , Attr.attribute "data-history-entry" (String.fromInt entry.savedAt)
-                , Attr.attribute "aria-label" (RI18n.restoreBuildLabel lang baseLabel)
-                , Attr.title (RI18n.restoreBuildLabel lang baseLabel)
-                , Attr.style "display" "flex"
-                , Attr.style "flex-direction" "column"
-                , Attr.style "gap" "8px"
-                , Attr.style "padding" "10px 12px"
-                , Attr.style "border-radius" "12px"
-                , Attr.style "border"
+                ([ Attr.type_ "button"
+                 , onClick (RestoreBuild entry)
+                 , Attr.attribute "data-history-entry" (String.fromInt entry.savedAt)
+                 , Attr.attribute "aria-label" (RI18n.restoreBuildLabel lang baseLabel)
+                 , Attr.title (RI18n.restoreBuildLabel lang baseLabel)
+                 , Attr.style "display" "flex"
+                 , Attr.style "flex-direction" "column"
+                 , Attr.style "gap" "8px"
+                 , Attr.style "padding" "10px 12px"
+                 , Attr.style "border-radius" "12px"
+                 , Attr.style "border"
                     (if isCurrent then
                         "2px solid " ++ Brand.legoYellow
 
                      else
                         "1px solid rgba(255, 255, 255, 0.15)"
                     )
-                , Attr.style "background" "rgba(15, 23, 42, 0.7)"
-                , Attr.style "color" Brand.legoWhite
-                , Attr.style "cursor" "pointer"
-                , Attr.style "text-align" "left"
-                , Attr.style "touch-action" "manipulation"
-                ]
+                 , Attr.style "background" "rgba(15, 23, 42, 0.7)"
+                 , Attr.style "color" Brand.legoWhite
+                 , Attr.style "cursor" "pointer"
+                 , Attr.style "text-align" "left"
+                 , Attr.style "touch-action" "manipulation"
+                 ]
+                    ++ cursorOutlineAttrs isCursor
+                )
                 [ cardPicture baseLabel (Dict.get entry.code model.previews) Nothing
                 , div []
                     [ div [ Attr.style "font-weight" "800", Attr.style "font-size" "13px" ] [ text ("↺ " ++ baseLabel) ]
@@ -2556,7 +2603,7 @@ historyCards model =
 
         saved ->
             div (Attr.attribute "data-testid" "build-history" :: cardGridStyle)
-                (List.map card saved)
+                (List.indexedMap card saved)
 
 
 {-| Category definitions for the categorized All-Bricks drawer.
@@ -2603,7 +2650,7 @@ viewAllBricksDrawer model =
                 |> List.filter (\p -> List.member p.file cat.partFiles)
                 |> List.filter (matchesFilter model.catalogFilter)
 
-        categorySection cat =
+        categorySection offset cat =
             let
                 title =
                     tr lang cat.titleEn cat.titleFi
@@ -2611,7 +2658,7 @@ viewAllBricksDrawer model =
                 catParts =
                     filteredParts cat
 
-                renderCard entry =
+                renderCard idx entry =
                     let
                         name =
                             tr lang entry.nameEn entry.nameFi
@@ -2621,24 +2668,29 @@ viewAllBricksDrawer model =
 
                         thumb =
                             Dict.get (PartCard.thumbnailKey entry.file model.colour) model.thumbnails
+
+                        isCursor =
+                            model.xboxConnected && model.drawerCursor == offset + idx
                     in
                     button
-                        [ Attr.type_ "button"
-                        , onClick (AddPart entry.file)
-                        , Attr.style "display" "flex"
-                        , Attr.style "flex-direction" "column"
-                        , Attr.style "align-items" "center"
-                        , Attr.style "justify-content" "center"
-                        , Attr.style "gap" "4px"
-                        , Attr.style "padding" "8px 6px"
-                        , Attr.style "border-radius" "10px"
-                        , Attr.style "background" "rgba(15, 23, 42, 0.75)"
-                        , Attr.style "border" "1px solid rgba(255, 255, 255, 0.12)"
-                        , Attr.style "color" "#f8fafc"
-                        , Attr.style "cursor" "pointer"
-                        , Attr.style "transition" "all 0.15s ease"
-                        , Attr.title (name ++ " (" ++ number ++ ")")
-                        ]
+                        ([ Attr.type_ "button"
+                         , onClick (AddPart entry.file)
+                         , Attr.style "display" "flex"
+                         , Attr.style "flex-direction" "column"
+                         , Attr.style "align-items" "center"
+                         , Attr.style "justify-content" "center"
+                         , Attr.style "gap" "4px"
+                         , Attr.style "padding" "8px 6px"
+                         , Attr.style "border-radius" "10px"
+                         , Attr.style "background" "rgba(15, 23, 42, 0.75)"
+                         , Attr.style "border" "1px solid rgba(255, 255, 255, 0.12)"
+                         , Attr.style "color" "#f8fafc"
+                         , Attr.style "cursor" "pointer"
+                         , Attr.style "transition" "all 0.15s ease"
+                         , Attr.title (name ++ " (" ++ number ++ ")")
+                         ]
+                            ++ cursorOutlineAttrs isCursor
+                        )
                         [ div
                             [ Attr.style "width" "64px"
                             , Attr.style "height" "64px"
@@ -2676,8 +2728,22 @@ viewAllBricksDrawer model =
                 [ div [ Attr.style "font-size" "12px", Attr.style "font-weight" "800", Attr.style "color" Brand.legoYellow, Attr.style "text-transform" "uppercase", Attr.style "letter-spacing" "0.5px" ]
                     [ text title ]
                 , div [ Attr.style "display" "grid", Attr.style "grid-template-columns" "repeat(auto-fill, minmax(110px, 1fr))", Attr.style "gap" "8px" ]
-                    (List.map renderCard catParts)
+                    (List.indexedMap renderCard catParts)
                 ]
+
+        renderedCategories =
+            partCategories
+                |> List.filter (\cat -> not (List.isEmpty (filteredParts cat)))
+                |> List.foldl
+                    (\cat ( offset, acc ) ->
+                        let
+                            count =
+                                List.length (filteredParts cat)
+                        in
+                        ( offset + count, acc ++ [ categorySection offset cat ] )
+                    )
+                    ( 0, [] )
+                |> Tuple.second
     in
     div
         [ Attr.attribute "data-testid" "all-bricks-drawer"
@@ -2722,10 +2788,7 @@ viewAllBricksDrawer model =
                     []
                 ]
             , div [ Attr.style "display" "flex", Attr.style "flex-direction" "column", Attr.style "gap" "16px" ]
-                (partCategories
-                    |> List.filter (\cat -> not (List.isEmpty (filteredParts cat)))
-                    |> List.map categorySection
-                )
+                renderedCategories
             ]
         ]
 
@@ -2889,26 +2952,56 @@ viewShareModal model =
                 Nothing ->
                     shareQrOf model
     in
-    Modal.shareDialog
-        { id = "racer-share-dialog"
-        , title = RI18n.shareDialogTitle lang
-        , closeLabel = RI18n.closeDialog lang
-        , onClose = CloseModal
-        , codeLabel = RI18n.shareCodeLabel lang
-        , copyLabel = RI18n.copyShareLink lang
-        , copyButtonLabel = RI18n.copyShareLink lang
-        , copiedLabel = RI18n.shareCopied lang
-        , copied = model.shareCopied
-        , onCopy = CopyBuildCode
-        , downloadIoLabel = RI18n.shareDownloadIo lang
-        , onDownloadIo = DownloadIo
-        , link = link
-        , qr = code
-        , qrCaption = RI18n.qrShareCaption lang
-        , qrTooLarge = RI18n.qrTooLarge lang
-        , width = model.width
-        , height = model.height
-        }
+    div []
+        [ Modal.shareDialog
+            { id = "racer-share-dialog"
+            , title = RI18n.shareDialogTitle lang
+            , closeLabel = RI18n.closeDialog lang
+            , onClose = CloseModal
+            , codeLabel = RI18n.shareCodeLabel lang
+            , copyLabel = RI18n.copyShareLink lang
+            , copyButtonLabel = RI18n.copyShareLink lang
+            , copiedLabel = RI18n.shareCopied lang
+            , copied = model.shareCopied
+            , onCopy = CopyBuildCode
+            , downloadIoLabel = RI18n.shareDownloadIo lang
+            , onDownloadIo = DownloadIo
+            , link = link
+            , qr = code
+            , qrCaption = RI18n.qrShareCaption lang
+            , qrTooLarge = RI18n.qrTooLarge lang
+            , width = model.width
+            , height = model.height
+            }
+        , if model.xboxConnected then
+            div
+                [ Attr.style "position" "fixed"
+                , Attr.style "bottom" "16px"
+                , Attr.style "left" "50%"
+                , Attr.style "transform" "translateX(-50%)"
+                , Attr.style "z-index" "60"
+                , Attr.style "display" "flex"
+                , Attr.style "align-items" "center"
+                , Attr.style "gap" "12px"
+                , Attr.style "padding" "8px 14px"
+                , Attr.style "border-radius" "9999px"
+                , Attr.style "background" "rgba(15, 23, 42, 0.94)"
+                , Attr.style "border" "1px solid rgba(250, 200, 10, 0.45)"
+                , Attr.style "color" "#f8fafc"
+                , Attr.style "font-size" "12px"
+                , Attr.style "font-weight" "700"
+                ]
+                [ span [ Attr.style "display" "inline-flex", Attr.style "align-items" "center", Attr.style "gap" "4px" ]
+                    [ XboxHints.badgeSmall BtnX, text (RI18n.copyShareLink lang) ]
+                , span [ Attr.style "display" "inline-flex", Attr.style "align-items" "center", Attr.style "gap" "4px" ]
+                    [ XboxHints.badgeSmall BtnY, text (RI18n.shareDownloadIo lang) ]
+                , span [ Attr.style "display" "inline-flex", Attr.style "align-items" "center", Attr.style "gap" "4px" ]
+                    [ XboxHints.badgeSmall BtnB, text (RI18n.closeDialog lang) ]
+                ]
+
+          else
+            text ""
+        ]
 
 
 {-| Drawer showing car evaluation, telemetry specs, helper actions, and race CTA.
@@ -3287,8 +3380,12 @@ drawerStyle heightPx =
     ]
 
 
-iconButton : String -> FeatherIcons.Icon -> Maybe Msg -> Html Msg
-iconButton label icon maybeMsg =
+iconButton : Model -> String -> Maybe Button -> FeatherIcons.Icon -> Maybe Msg -> Html Msg
+iconButton model label maybeBtn icon maybeMsg =
+    let
+        baseIcon =
+            icon |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml []
+    in
     button
         (buttonStyle (maybeMsg /= Nothing)
             ++ [ Attr.attribute "aria-label" label
@@ -3303,7 +3400,13 @@ iconButton label icon maybeMsg =
                         []
                )
         )
-        [ icon |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [] ]
+        [ case maybeBtn of
+            Just btn ->
+                XboxHints.smallHintOrIcon model.xboxConnected btn baseIcon
+
+            Nothing ->
+                baseIcon
+        ]
 
 
 buttonStyle : Bool -> List (Html.Attribute Msg)
@@ -3412,3 +3515,389 @@ tr lang en fi =
 
         En ->
             en
+
+
+cursorOutlineAttrs : Bool -> List (Html.Attribute msg)
+cursorOutlineAttrs isCursor =
+    if isCursor then
+        [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+        , Attr.style "outline-offset" "2px"
+        , Attr.style "box-shadow" "0 0 12px rgba(250, 200, 10, 0.5)"
+        ]
+
+    else
+        []
+
+
+{-| Tell the builder whether an Xbox controller is connected so toolbar icons
+switch to Xbox button hints.
+-}
+setXboxConnected : Bool -> Model -> Model
+setXboxConnected connected model =
+    { model | xboxConnected = connected }
+
+
+{-| Smoothly orbit the 3D car builder camera from the Xbox Right Stick.
+-}
+tickGamepad : Float -> Gamepad.State -> Model -> Model
+tickGamepad dtSec pad model =
+    if not pad.connected || (abs pad.rightX < 0.05 && abs pad.rightY < 0.05) then
+        model
+
+    else
+        let
+            yawDelta =
+                pad.rightX * dtSec * 2.4
+
+            pitchDelta =
+                -pad.rightY * dtSec * 1.8
+        in
+        { model | studio = Core.orbitCamera yawDelta pitchDelta 0 model.studio }
+
+
+{-| Handle discrete Xbox controller button and stick-flick events across all
+builder tabs and drawers.
+-}
+handleGamepad : Gamepad.State -> Gamepad.Edges -> Model -> ( Model, Cmd Msg, Outcome )
+handleGamepad _ edges model =
+    let
+        stay m =
+            ( m, Cmd.none, Stay )
+
+        tabOrder =
+            [ BuildBricksTab, AllBricksTab, BasesTab, ImportBuildTab, ShareTab, ReviewTab ]
+
+        cycleTab dir m =
+            let
+                idx =
+                    tabOrder
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, t ) -> t == m.activeTab)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                count =
+                    List.length tabOrder
+
+                nextIdx =
+                    modBy count (idx + dir)
+
+                nextTab =
+                    tabOrder
+                        |> List.drop nextIdx
+                        |> List.head
+                        |> Maybe.withDefault BuildBricksTab
+            in
+            update (SelectTab nextTab) { m | drawerCursor = 0 }
+
+        allDrawerParts =
+            partCategories
+                |> List.concatMap
+                    (\cat ->
+                        Editor.parts
+                            |> List.filter (\p -> List.member p.file cat.partFiles)
+                            |> List.filter (matchesFilter model.catalogFilter)
+                    )
+
+        stepIndex dir len cur =
+            if len <= 0 then
+                0
+
+            else
+                modBy len (cur + dir)
+
+        cycleStepSize m =
+            let
+                nextSize =
+                    case m.stepSize of
+                        Stud ->
+                            HalfStud
+
+                        HalfStud ->
+                            Bit
+
+                        Bit ->
+                            Stud
+
+                stepText =
+                    case nextSize of
+                        Stud ->
+                            tr m.language "Step: 1 stud" "Askel: 1 nuppi"
+
+                        HalfStud ->
+                            tr m.language "Step: ½ stud" "Askel: ½ nuppi"
+
+                        Bit ->
+                            tr m.language "Step: fine" "Askel: hieno"
+            in
+            stay
+                { m
+                    | stepSize = nextSize
+                    , studio = Core.setFineMove (nextSize == Bit) m.studio
+                    , notice = Just stepText
+                }
+
+        cycleActivePart dir m =
+            let
+                files =
+                    List.map .file Editor.parts
+
+                count =
+                    List.length files
+
+                curIdx =
+                    files
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, f ) -> f == m.activePart)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                nextFile =
+                    files
+                        |> List.drop (modBy (max 1 count) (curIdx + dir))
+                        |> List.head
+                        |> Maybe.withDefault m.activePart
+
+                partLabel =
+                    Editor.parts
+                        |> List.filter (\p -> p.file == nextFile)
+                        |> List.head
+                        |> Maybe.map (\p -> tr m.language p.nameEn p.nameFi)
+                        |> Maybe.withDefault nextFile
+            in
+            stay { m | activePart = nextFile, notice = Just partLabel }
+
+        cycleColour dir m =
+            let
+                codes =
+                    List.map .code Editor.palette
+
+                count =
+                    List.length codes
+
+                curIdx =
+                    codes
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, c ) -> c == m.colour)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                nextCode =
+                    codes
+                        |> List.drop (modBy (max 1 count) (curIdx + dir))
+                        |> List.head
+                        |> Maybe.withDefault m.colour
+            in
+            update (PickColour nextCode) m
+
+        nudgeSelection dir m =
+            let
+                ( next, cmd ) =
+                    runCore (withoutLockedBase m (moveSelected m.stepSize dir)) m
+            in
+            ( next, cmd, Stay )
+    in
+    if edges.start then
+        update Finish model
+
+    else if edges.lb then
+        cycleTab -1 model
+
+    else if edges.rb then
+        cycleTab 1 model
+
+    else
+        case model.activeTab of
+            ShareTab ->
+                if edges.b then
+                    update CloseModal model
+
+                else if edges.x then
+                    update CopyBuildCode model
+
+                else if edges.y then
+                    update DownloadIo model
+
+                else
+                    stay model
+
+            ImportBuildTab ->
+                if edges.b then
+                    update CloseModal model
+
+                else if edges.x then
+                    update PasteFromClipboard model
+
+                else if edges.y then
+                    update OpenQrScanner model
+
+                else if edges.a then
+                    if String.isEmpty (String.trim model.pasteText) then
+                        update RequestFileUpload model
+
+                    else
+                        update SubmitPaste model
+
+                else
+                    stay model
+
+            ReviewTab ->
+                if edges.b then
+                    update CloseModal model
+
+                else if edges.a then
+                    update Finish model
+
+                else
+                    stay model
+
+            BasesTab ->
+                let
+                    actions =
+                        List.map SelectBase Editor.bases
+                            ++ List.map RestoreBuild (BuildHistory.entries model.history)
+
+                    total =
+                        List.length actions
+                in
+                if edges.b then
+                    update CloseModal model
+
+                else if Gamepad.navLeft edges || Gamepad.navUp edges then
+                    stay { model | drawerCursor = stepIndex -1 total model.drawerCursor }
+
+                else if Gamepad.navRight edges || Gamepad.navDown edges then
+                    stay { model | drawerCursor = stepIndex 1 total model.drawerCursor }
+
+                else if edges.a then
+                    case actions |> List.drop (modBy (max 1 total) model.drawerCursor) |> List.head of
+                        Just msg ->
+                            update msg model
+
+                        Nothing ->
+                            stay model
+
+                else
+                    stay model
+
+            AllBricksTab ->
+                let
+                    total =
+                        List.length allDrawerParts
+                in
+                if edges.b then
+                    update CloseModal model
+
+                else if Gamepad.navLeft edges || Gamepad.navUp edges then
+                    stay { model | drawerCursor = stepIndex -1 total model.drawerCursor }
+
+                else if Gamepad.navRight edges || Gamepad.navDown edges then
+                    stay { model | drawerCursor = stepIndex 1 total model.drawerCursor }
+
+                else if edges.a then
+                    case allDrawerParts |> List.drop (modBy (max 1 total) model.drawerCursor) |> List.head of
+                        Just entry ->
+                            update (AddPart entry.file) model
+
+                        Nothing ->
+                            stay model
+
+                else
+                    stay model
+
+            BuildBricksTab ->
+                if edges.back then
+                    update Undo model
+
+                else if edges.r3 then
+                    update FitView model
+
+                else if edges.l3 then
+                    cycleStepSize model
+
+                else if edges.a then
+                    update (AddPart model.activePart) model
+
+                else if edges.b then
+                    if model.moveMode /= Nothing then
+                        update CloseMoveMode model
+
+                    else if Core.hasSelection model.studio then
+                        update (StudioMsg (Core.Select Set.empty)) model
+
+                    else
+                        update Undo model
+
+                else if edges.y then
+                    if Core.hasSelection model.studio then
+                        update (Turn TurnRight) model
+
+                    else
+                        stay model
+
+                else if edges.x then
+                    if Core.hasSelection model.studio then
+                        update DeleteSelected model
+
+                    else
+                        stay model
+
+                else if edges.rt then
+                    if Core.hasSelection model.studio then
+                        update Raise model
+
+                    else
+                        stay model
+
+                else if edges.lt then
+                    if Core.hasSelection model.studio then
+                        update Lower model
+
+                    else
+                        stay model
+
+                else if edges.dpadLeft then
+                    cycleActivePart -1 model
+
+                else if edges.dpadRight then
+                    cycleActivePart 1 model
+
+                else if edges.dpadUp then
+                    cycleColour -1 model
+
+                else if edges.dpadDown then
+                    cycleColour 1 model
+
+                else if edges.stickLeft then
+                    if Core.hasSelection model.studio then
+                        nudgeSelection StudioShortcuts.Left model
+
+                    else
+                        cycleActivePart -1 model
+
+                else if edges.stickRight then
+                    if Core.hasSelection model.studio then
+                        nudgeSelection StudioShortcuts.Right model
+
+                    else
+                        cycleActivePart 1 model
+
+                else if edges.stickUp then
+                    if Core.hasSelection model.studio then
+                        nudgeSelection StudioShortcuts.Away model
+
+                    else
+                        cycleColour -1 model
+
+                else if edges.stickDown then
+                    if Core.hasSelection model.studio then
+                        nudgeSelection StudioShortcuts.Toward model
+
+                    else
+                        cycleColour 1 model
+
+                else
+                    stay model

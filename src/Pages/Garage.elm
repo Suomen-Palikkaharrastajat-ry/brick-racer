@@ -1,5 +1,6 @@
 module Pages.Garage exposing
     ( GarageActions
+    , GarageFocus(..)
     , GarageViewData
     , MenuPanel(..)
     , PlayerModeTab(..)
@@ -27,6 +28,7 @@ import DesignTokens.Colors as Brand
 import FeatherIcons exposing (Icon)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
 import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState, SessionMode(..))
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, input, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onBlur, onClick, onInput)
@@ -74,6 +76,22 @@ type MenuPanel
     | WorldPanel
 
 
+{-| Focusable menu target on the unified setup screen for Xbox controller navigation.
+-}
+type GarageFocus
+    = FocusBuild
+    | FocusRace
+    | FocusRandomSeed
+    | FocusBiome
+    | FocusSeason
+    | FocusWeather
+    | FocusMode1P
+    | FocusMode2P
+    | FocusSlotP1
+    | FocusSlotP2
+    | FocusAudio
+
+
 {-| View-model snapshot for rendering the unified setup screen.
 -}
 type alias GarageViewData =
@@ -105,6 +123,8 @@ type alias GarageViewData =
     , activeSlot : PlayerSlot
     , playerOneTitle : String
     , playerTwoTitle : String
+    , xboxConnected : Bool
+    , xboxFocus : Maybe GarageFocus
     }
 
 
@@ -256,38 +276,43 @@ viewHeader data actions =
             , links = []
             , trailing =
                 [ button
-                    [ Attr.type_ "button"
-                    , onClick actions.onToggleAudio
-                    , Tw.classes
+                    ([ Attr.type_ "button"
+                     , onClick actions.onToggleAudio
+                     , Tw.classes
                         [ Tw.p Th.s2
                         , Tw.rounded_lg
                         , Tw.text_simple Th.white
                         , Tw.cursor_pointer
                         , Bp.hover [ Tw.bg_color (Th.yellow Th.s400), Tw.text_simple Th.black ]
                         ]
-                    , Attr.attribute "aria-label"
+                     , Attr.attribute "aria-label"
                         (if data.audioMuted then
                             RI18n.audioMutedLabel data.language
 
                          else
                             RI18n.audioUnmutedLabel data.language
                         )
-                    , Attr.title
+                     , Attr.title
                         (if data.audioMuted then
                             RI18n.audioMutedLabel data.language
 
                          else
                             RI18n.audioUnmutedLabel data.language
                         )
-                    ]
-                    [ (if data.audioMuted then
-                        FeatherIcons.volumeX
+                     ]
+                        ++ focusBorderStyle (isFocusedTarget data FocusAudio)
+                    )
+                    [ XboxHints.hintOrIcon data.xboxConnected
+                        BtnView
+                        ((if data.audioMuted then
+                            FeatherIcons.volumeX
 
-                       else
-                        FeatherIcons.volume2
-                      )
-                        |> FeatherIcons.withSize 20
-                        |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                          else
+                            FeatherIcons.volume2
+                         )
+                            |> FeatherIcons.withSize 20
+                            |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                        )
                     ]
                 ]
             , menuToggle = Nothing
@@ -307,11 +332,11 @@ viewPlayerSlotSelector data actions =
         p2Active =
             data.activeSlot == SlotPlayer2
 
-        slotButton isSelected icon title slot =
+        slotButton isSelected btn icon title slot target =
             button
-                [ Attr.type_ "button"
-                , onClick (actions.onSelectPlayerSlot slot)
-                , Tw.classes
+                ([ Attr.type_ "button"
+                 , onClick (actions.onSelectPlayerSlot slot)
+                 , Tw.classes
                     [ Tw.flex_1
                     , Tw.flex
                     , Tw.items_center
@@ -325,36 +350,38 @@ viewPlayerSlotSelector data actions =
                     , Tw.cursor_pointer
                     , Tw.transition_all
                     ]
-                , Attr.style "background"
+                 , Attr.style "background"
                     (if isSelected then
                         Brand.legoYellow
 
                      else
                         "rgba(255, 255, 255, 0.08)"
                     )
-                , Attr.style "color"
+                 , Attr.style "color"
                     (if isSelected then
                         Brand.legoBlack
 
                      else
                         Brand.legoWhite
                     )
-                , Attr.style "border"
+                 , Attr.style "border"
                     (if isSelected then
                         "1px solid " ++ Brand.legoYellow
 
                      else
                         "1px solid rgba(255, 255, 255, 0.15)"
                     )
-                ]
-                [ span [] [ text icon ]
+                 ]
+                    ++ focusBorderStyle (isFocusedTarget data target)
+                )
+                [ XboxHints.smallHintOrIcon data.xboxConnected btn (span [] [ text icon ])
                 , span [ Tw.classes [ Tw.truncate ] ] [ text title ]
                 ]
     in
     if data.raceMode == SplitScreenTwoPlayer then
         div [ Attr.attribute "data-testid" "player-slot-selector", Tw.classes [ Tw.flex, Tw.gap Th.s3, Tw.w_full ] ]
-            [ slotButton p1Active "🏎️ P1:" data.playerOneTitle SlotPlayer1
-            , slotButton p2Active "🚙 P2:" data.playerTwoTitle SlotPlayer2
+            [ slotButton p1Active BtnLB "🏎️ P1:" data.playerOneTitle SlotPlayer1 FocusSlotP1
+            , slotButton p2Active BtnRB "🚙 P2:" data.playerTwoTitle SlotPlayer2 FocusSlotP2
             ]
 
     else
@@ -451,9 +478,9 @@ viewActionButtons data actions =
     in
     div [ Attr.attribute "data-testid" "action-buttons", Tw.classes [ Tw.flex, Tw.flex_col, Bp.sm [ Tw.flex_row ], Tw.gap Th.s3, Tw.w_full ] ]
         [ button
-            [ Attr.type_ "button"
-            , onClick actions.onOpenBuilder
-            , Attr.title
+            ([ Attr.type_ "button"
+             , onClick actions.onOpenBuilder
+             , Attr.title
                 (if data.raceMode == SplitScreenTwoPlayer then
                     if data.activeSlot == SlotPlayer1 then
                         RI18n.openBuilderButton lang ++ " (P1)"
@@ -464,13 +491,15 @@ viewActionButtons data actions =
                  else
                     RI18n.openBuilderButton lang
                 )
-            , Attr.attribute "data-testid" "build-action-button"
-            , Tw.classes mainButtonClasses
-            , Attr.style "background" "rgba(255, 255, 255, 0.1)"
-            , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
-            , Attr.style "color" Brand.legoWhite
-            ]
-            [ iconOf FeatherIcons.tool
+             , Attr.attribute "data-testid" "build-action-button"
+             , Tw.classes mainButtonClasses
+             , Attr.style "background" "rgba(255, 255, 255, 0.1)"
+             , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
+             , Attr.style "color" Brand.legoWhite
+             ]
+                ++ focusBorderStyle (isFocusedTarget data FocusBuild)
+            )
+            [ XboxHints.hintOrIcon data.xboxConnected BtnX (iconOf FeatherIcons.tool)
             , span []
                 [ text
                     (if data.raceMode == SplitScreenTwoPlayer then
@@ -487,47 +516,51 @@ viewActionButtons data actions =
             ]
         , if inMultiplayerLobby then
             button
-                [ Attr.type_ "button"
-                , onClick actions.onStartMultiplayerCountdown
-                , Attr.title (RI18n.startRaceButton lang)
-                , Attr.attribute "data-testid" "race-action-button"
-                , Tw.classes (Tw.shadow_lg :: mainButtonClasses)
-                , Attr.style "background" Brand.legoYellow
-                , Attr.style "color" Brand.legoBlack
-                ]
-                [ iconOf FeatherIcons.users
+                ([ Attr.type_ "button"
+                 , onClick actions.onStartMultiplayerCountdown
+                 , Attr.title (RI18n.startRaceButton lang)
+                 , Attr.attribute "data-testid" "race-action-button"
+                 , Tw.classes (Tw.shadow_lg :: mainButtonClasses)
+                 , Attr.style "background" Brand.legoYellow
+                 , Attr.style "color" Brand.legoBlack
+                 ]
+                    ++ focusBorderStyle (isFocusedTarget data FocusRace)
+                )
+                [ XboxHints.hintOrIcon data.xboxConnected BtnA (iconOf FeatherIcons.users)
                 , span [] [ text (RI18n.startRaceButton lang) ]
                 ]
 
           else
             button
-                [ Attr.type_ "button"
-                , onClick actions.onStartRace
-                , Attr.title
+                ([ Attr.type_ "button"
+                 , onClick actions.onStartRace
+                 , Attr.title
                     (if tooFewWheels then
                         RI18n.raceAnywayButton lang
 
                      else
                         RI18n.startRaceButton lang
                     )
-                , Attr.attribute "data-testid" "race-action-button"
-                , Tw.classes (Tw.shadow_lg :: mainButtonClasses)
-                , Attr.style "background"
+                 , Attr.attribute "data-testid" "race-action-button"
+                 , Tw.classes (Tw.shadow_lg :: mainButtonClasses)
+                 , Attr.style "background"
                     (if tooFewWheels then
                         "#475569"
 
                      else
                         Brand.legoYellow
                     )
-                , Attr.style "color"
+                 , Attr.style "color"
                     (if tooFewWheels then
                         "#94a3b8"
 
                      else
                         Brand.legoBlack
                     )
-                ]
-                [ iconOf FeatherIcons.play
+                 ]
+                    ++ focusBorderStyle (isFocusedTarget data FocusRace)
+                )
+                [ XboxHints.hintOrIcon data.xboxConnected BtnA (iconOf FeatherIcons.play)
                 , span []
                     [ text
                         (if tooFewWheels then
@@ -626,34 +659,46 @@ viewTrackSection data actions =
                 [ Attr.attribute "data-testid" "track-axes-row"
                 , Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.items_center, Tw.justify_center, Bp.sm [ Tw.justify_start ], Tw.gap Th.s3 ]
                 ]
-                [ iconButton
+                [ iconButtonWith
                     { label = RI18n.randomWorldLabel lang
                     , pressed = Nothing
                     , onPress = actions.onRandomSeed
                     , icon = MenuIcons.dice
                     , accent = True
+                    , xboxHint = Just BtnY
+                    , xboxConnected = data.xboxConnected
+                    , focused = isFocusedTarget data FocusRandomSeed
                     }
                 , span [ Tw.classes [ Tw.w_px, Tw.h Th.s8, Tw.mx Th.s1 ], Attr.style "background" "rgba(255, 255, 255, 0.15)", Attr.attribute "aria-hidden" "true" ] []
-                , iconButton
+                , iconButtonWith
                     { label = labels.biome ++ ": " ++ labels.biomeName map.biome
                     , pressed = Nothing
                     , onPress = actions.onPickBiome (Exactly (nextIn Map.allBiomes map.biome))
                     , icon = MenuIcons.biome map.biome
                     , accent = False
+                    , xboxHint = Nothing
+                    , xboxConnected = data.xboxConnected
+                    , focused = isFocusedTarget data FocusBiome
                     }
-                , iconButton
+                , iconButtonWith
                     { label = labels.season ++ ": " ++ labels.seasonName map.season
                     , pressed = Nothing
                     , onPress = actions.onPickSeason (Exactly (nextIn Map.allSeasons map.season))
                     , icon = MenuIcons.season map.season
                     , accent = False
+                    , xboxHint = Nothing
+                    , xboxConnected = data.xboxConnected
+                    , focused = isFocusedTarget data FocusSeason
                     }
-                , iconButton
+                , iconButtonWith
                     { label = labels.weather ++ ": " ++ labels.weatherName map.weather
                     , pressed = Nothing
                     , onPress = actions.onPickWeather (Exactly nextWeather)
                     , icon = MenuIcons.weather map.weather
                     , accent = False
+                    , xboxHint = Nothing
+                    , xboxConnected = data.xboxConnected
+                    , focused = isFocusedTarget data FocusWeather
                     }
                 ]
             , -- Right-aligned code + seed row without explanation
@@ -754,6 +799,23 @@ viewSeedRow data actions =
         ]
 
 
+focusBorderStyle : Bool -> List (Html.Attribute msg)
+focusBorderStyle focused =
+    if focused then
+        [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+        , Attr.style "outline-offset" "2px"
+        , Attr.style "box-shadow" "0 0 14px rgba(250, 200, 10, 0.55)"
+        ]
+
+    else
+        []
+
+
+isFocusedTarget : GarageViewData -> GarageFocus -> Bool
+isFocusedTarget data target =
+    data.xboxConnected && data.xboxFocus == Just target
+
+
 {-| A square icon-only button with its label as `aria-label` and tooltip.
 `pressed` adds `aria-pressed` (and the selected look) to toggle buttons;
 `accent` gives a yellow outline to the button that stands out in its row.
@@ -767,9 +829,36 @@ iconButton :
     }
     -> Html msg
 iconButton cfg =
+    iconButtonWith
+        { label = cfg.label
+        , pressed = cfg.pressed
+        , onPress = cfg.onPress
+        , icon = cfg.icon
+        , accent = cfg.accent
+        , xboxHint = Nothing
+        , xboxConnected = False
+        , focused = False
+        }
+
+
+iconButtonWith :
+    { label : String
+    , pressed : Maybe Bool
+    , onPress : msg
+    , icon : Icon
+    , accent : Bool
+    , xboxHint : Maybe Button
+    , xboxConnected : Bool
+    , focused : Bool
+    }
+    -> Html msg
+iconButtonWith cfg =
     let
         isSelected =
             cfg.pressed == Just True
+
+        baseIcon =
+            cfg.icon |> FeatherIcons.withSize 22 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
     in
     button
         ([ Attr.type_ "button"
@@ -804,6 +893,7 @@ iconButton cfg =
                 "1px solid rgba(255, 255, 255, 0.15)"
             )
          ]
+            ++ focusBorderStyle cfg.focused
             ++ (case cfg.pressed of
                     Just on ->
                         [ Attr.attribute "aria-pressed" (boolText on) ]
@@ -812,7 +902,13 @@ iconButton cfg =
                         []
                )
         )
-        [ cfg.icon |> FeatherIcons.withSize 22 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+        [ case cfg.xboxHint of
+            Just btn ->
+                XboxHints.hintOrIcon cfg.xboxConnected btn baseIcon
+
+            Nothing ->
+                baseIcon
+        ]
 
 
 {-| The value after `current` in `options`, wrapping to the first; the first
@@ -925,21 +1021,27 @@ viewMultiplayerLobby data actions room =
                         FeatherIcons.copy
                 , accent = False
                 }
-             , iconButton
+             , iconButtonWith
                 { label = RI18n.leaveRoomButton lang
                 , pressed = Nothing
                 , onPress = actions.onLeaveMultiplayer
                 , icon = FeatherIcons.logOut
                 , accent = False
+                , xboxHint = Just BtnB
+                , xboxConnected = data.xboxConnected
+                , focused = False
                 }
              ]
                 ++ (if isHost && readyToStart then
-                        [ iconButton
+                        [ iconButtonWith
                             { label = RI18n.startMultiplayerRaceButton lang
                             , pressed = Nothing
                             , onPress = actions.onStartMultiplayerCountdown
                             , icon = FeatherIcons.play
                             , accent = True
+                            , xboxHint = Just BtnA
+                            , xboxConnected = data.xboxConnected
+                            , focused = False
                             }
                         ]
 
@@ -1177,18 +1279,21 @@ viewHotSeatOptions data actions =
         lang =
             data.language
 
-        modeButton mode icon label =
-            iconButton
+        modeButton mode icon label target =
+            iconButtonWith
                 { label = label
                 , pressed = Just (data.raceMode == mode)
                 , onPress = actions.onSetRaceMode mode
                 , icon = icon
                 , accent = False
+                , xboxHint = Nothing
+                , xboxConnected = data.xboxConnected
+                , focused = isFocusedTarget data target
                 }
     in
     div [ Attr.attribute "data-testid" "hotseat-options", Tw.classes [ Tw.flex, Tw.rounded_xl, Tw.p Th.s1, Tw.gap Th.s1 ], Attr.attribute "role" "group", Attr.style "background" "rgba(15, 23, 42, 0.85)" ]
-        [ modeButton SinglePlayer FeatherIcons.user (RI18n.singlePlayerModeLabel lang)
-        , modeButton SplitScreenTwoPlayer FeatherIcons.users (RI18n.splitScreenModeLabel lang)
+        [ modeButton SinglePlayer FeatherIcons.user (RI18n.singlePlayerModeLabel lang) FocusMode1P
+        , modeButton SplitScreenTwoPlayer FeatherIcons.users (RI18n.splitScreenModeLabel lang) FocusMode2P
         ]
 
 
