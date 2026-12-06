@@ -17,6 +17,7 @@ import Browser.Events
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import Game.BuildHistory as BuildHistory exposing (History)
+import Game.Gamepad as Gamepad
 import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
 import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState, RoomStatus(..))
@@ -44,6 +45,7 @@ import Racer.Audio as Audio
 import Racer.Camera as RacerCamera
 import Racer.Course as Course
 import Racer.Editor as Editor
+import Racer.GamepadControl as GamepadControl
 import Racer.HUD as HUD exposing (HudAlert)
 import Racer.I18n as RI18n
 import Racer.Ingest as Ingest
@@ -277,6 +279,8 @@ type alias Model =
     , touch : TouchState
     , tilt : TiltState
     , tiltPitch : TiltPitch.Pitch
+    , gamepad1 : Gamepad.Pad
+    , gamepad2 : Gamepad.Pad
     , shareCopiedNotice : Bool
     , raceMode : RaceMode
     , playerModeTab : Garage.PlayerModeTab
@@ -394,6 +398,7 @@ type Msg
     | TiltStatusChanged { available : Bool, enabled : Bool }
     | TiltSteerChanged Float
     | TiltOrientation { available : Bool, gamma : Float, beta : Float }
+    | GamepadUpdated Gamepad.State
     | TouchSteerLeft TouchBrake.PadPress
     | TouchSteerRight TouchBrake.PadPress
     | TouchBrake Bool
@@ -562,6 +567,8 @@ init flags =
                     , steer = 0.0
                     }
                 , tiltPitch = TiltPitch.init
+                , gamepad1 = Gamepad.init
+                , gamepad2 = Gamepad.init
                 , shareCopiedNotice = False
                 , raceMode = SinglePlayer
                 , playerModeTab = Garage.HotSeatTab
@@ -1759,6 +1766,9 @@ updateRace msg model =
             else
                 ( model, Cmd.none )
 
+        GamepadUpdated raw ->
+            handleGamepadUpdate raw model
+
         TouchSteerLeft pad ->
             let
                 t =
@@ -1807,14 +1817,28 @@ updateRace msg model =
         VisibilityChanged vis ->
             case ( vis, model.page ) of
                 ( Browser.Events.Hidden, RacePage _ ) ->
-                    ( { model | pressedKeys = Set.empty, touch = emptyTouch }, silenceAudioCmd )
+                    ( { model
+                        | pressedKeys = Set.empty
+                        , touch = emptyTouch
+                        , gamepad1 = Gamepad.release model.gamepad1
+                        , gamepad2 = Gamepad.release model.gamepad2
+                      }
+                    , silenceAudioCmd
+                    )
 
                 _ ->
                     ( model, Cmd.none )
 
         WindowBlurred ->
             -- The key-ups of keys held as the window loses focus go elsewhere.
-            ( { model | pressedKeys = Set.empty, touch = emptyTouch }, Cmd.none )
+            ( { model
+                | pressedKeys = Set.empty
+                , touch = emptyTouch
+                , gamepad1 = Gamepad.release model.gamepad1
+                , gamepad2 = Gamepad.release model.gamepad2
+              }
+            , Cmd.none
+            )
 
         AnimationFrame deltaMs ->
             stepFrame deltaMs model
@@ -1826,6 +1850,8 @@ updateRace msg model =
                         | page = RacePage { race | graphics = GraphicsLoss.lost race.graphics }
                         , pressedKeys = Set.empty
                         , touch = emptyTouch
+                        , gamepad1 = Gamepad.release model.gamepad1
+                        , gamepad2 = Gamepad.release model.gamepad2
                       }
                     , silenceAudioCmd
                     )
@@ -1895,6 +1921,76 @@ handleKeyDown keyEvent model =
 
                 else
                     ( model, Cmd.none )
+
+
+handleGamepadUpdate : Gamepad.State -> Model -> ( Model, Cmd Msg )
+handleGamepadUpdate raw model =
+    if raw.slot == 0 then
+        let
+            ( nextPad, edges ) =
+                Gamepad.update raw model.gamepad1
+
+            m1 =
+                { model | gamepad1 = nextPad }
+        in
+        case m1.page of
+            SetupPage _ ->
+                if not m1.editingSeed && (edges.a || edges.start) then
+                    update GarageToRace m1
+
+                else
+                    ( m1, Cmd.none )
+
+            RacePage race ->
+                let
+                    stopped =
+                        Vec3.length race.physics.velocity * 3.6 < 1.0
+                in
+                case
+                    GamepadControl.raceAction
+                        { lost = race.graphics.lost
+                        , gaveUp = GraphicsLoss.gaveUp race.graphics
+                        , stopped = stopped
+                        }
+                        edges
+                of
+                    GamepadControl.Respawn ->
+                        update RespawnCheckpoint m1
+
+                    GamepadControl.Restart ->
+                        update RestartRace m1
+
+                    GamepadControl.ExitToGarage ->
+                        update BackToMenu m1
+
+                    GamepadControl.NoRaceAction ->
+                        ( m1, Cmd.none )
+
+            FinishLeaderboardPage _ ->
+                if edges.a || edges.start then
+                    update RestartRace m1
+
+                else if edges.b || edges.back then
+                    update BackToMenu m1
+
+                else if edges.y then
+                    update NewMap m1
+
+                else
+                    ( m1, Cmd.none )
+
+            BuildPage _ ->
+                ( m1, Cmd.none )
+
+    else if raw.slot == 1 then
+        let
+            ( nextPad, _ ) =
+                Gamepad.update raw model.gamepad2
+        in
+        ( { model | gamepad2 = nextPad }, Cmd.none )
+
+    else
+        ( model, Cmd.none )
 
 
 stepFrame : Float -> Model -> ( Model, Cmd Msg )
@@ -3581,43 +3677,29 @@ sampleP1Input model =
             else
                 0.0
 
-        steer =
-            if abs keySteer > 0.05 then
-                keySteer
-
-            else
-                tiltSteer
-
         tiltBraking =
             model.tiltPitch.zone == TiltPitch.Backward
 
-        brake =
-            if held "s" || held "S" || (not isSplit && (held "ArrowDown" || held "Down")) || model.touch.brake || tiltBraking then
-                1.0
+        baseInput =
+            { keySteer = keySteer
+            , tiltSteer = tiltSteer
+            , brake =
+                if held "s" || held "S" || (not isSplit && (held "ArrowDown" || held "Down")) || model.touch.brake || tiltBraking then
+                    1.0
 
-            else
-                0.0
+                else
+                    0.0
+            , aeroTuck =
+                if held "w" || (not isSplit && held "ArrowUp") || model.touch.tuck then
+                    1.0
 
-        aeroTuck =
-            if held "w" || (not isSplit && held "ArrowUp") || model.touch.tuck then
-                1.0
-
-            else
-                0.0
-
-        handbrake =
-            held " " || held "Spacebar" || model.touch.drift
-
-        leanX =
-            steer * 0.85
+                else
+                    0.0
+            , handbrake = held " " || held "Spacebar" || model.touch.drift
+            }
     in
     TouchBrake.withSteerBrake model.touch.steerTouch
-        { steer = steer
-        , brake = brake
-        , handbrake = handbrake
-        , aeroTuck = aeroTuck
-        , leanX = leanX
-        }
+        (GamepadControl.combine (Gamepad.state model.gamepad1) baseInput)
 
 
 sampleP2Input : Model -> InputState
@@ -3632,7 +3714,7 @@ sampleP2Input model =
         keyRight =
             held "ArrowRight"
 
-        steer =
+        keySteer =
             (if keyRight then
                 1.0
 
@@ -3646,32 +3728,25 @@ sampleP2Input model =
                     0.0
                   )
 
-        brake =
-            if held "ArrowDown" || held "Down" then
-                1.0
+        baseInput =
+            { keySteer = keySteer
+            , tiltSteer = 0.0
+            , brake =
+                if held "ArrowDown" || held "Down" then
+                    1.0
 
-            else
-                0.0
+                else
+                    0.0
+            , aeroTuck =
+                if held "ArrowUp" then
+                    1.0
 
-        aeroTuck =
-            if held "ArrowUp" then
-                1.0
-
-            else
-                0.0
-
-        handbrake =
-            held "Enter" || held "Shift" || held "ShiftRight"
-
-        leanX =
-            steer * 0.85
+                else
+                    0.0
+            , handbrake = held "Enter" || held "Shift" || held "ShiftRight"
+            }
     in
-    { steer = steer
-    , brake = brake
-    , handbrake = handbrake
-    , aeroTuck = aeroTuck
-    , leanX = leanX
-    }
+    GamepadControl.combine (Gamepad.state model.gamepad2) baseInput
 
 
 {-| Hard cap on live debris bricks (racer pop-offs + smashed scenery). The oldest
@@ -4430,6 +4505,7 @@ subscriptions model =
         , GamePorts.tiltStatus TiltStatusChanged
         , GamePorts.tiltSteer TiltSteerChanged
         , GamePorts.tiltOrientationReceived TiltOrientation
+        , GamePorts.gamepadState GamepadUpdated
         , GamePorts.multiplayerRoomStateChanged MultiplayerRoomChanged
         , GamePorts.multiplayerError MultiplayerError
         , GamePorts.multiplayerVehicleLoaded MultiplayerVehicleLoaded
