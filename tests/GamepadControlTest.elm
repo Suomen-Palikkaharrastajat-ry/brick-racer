@@ -218,6 +218,7 @@ xboxUiAndMenuSuite =
             , activeSlot = Garage.SlotPlayer1
             , playerOneTitle = "Kart 1"
             , playerTwoTitle = "Kart 2"
+            , isFullscreen = False
             , xboxConnected = xboxConn
             , xboxFocus = focusMaybe
             }
@@ -240,6 +241,7 @@ xboxUiAndMenuSuite =
             , onSetPlayerModeTab = NoOpTab
             , onSetRaceMode = NoOpMode
             , onSelectPlayerSlot = NoOpSlot
+            , onToggleFullscreen = NoOp
             , onToggleAudio = NoOp
             , onStartHostMultiplayer = \_ -> NoOp
             , onJoinMultiplayer = NoOpString
@@ -329,6 +331,13 @@ xboxUiAndMenuSuite =
                         Query.fromHtml connectedHtml
                             |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "build-action-button") ]
                             |> Query.has [ Selector.style "outline" ("3px solid " ++ Brand.legoYellow) ]
+                    , \_ ->
+                        Query.fromHtml connectedHtml
+                            |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "menu-fullscreen-toggle") ]
+                    , \_ ->
+                        Query.fromHtml disconnectedHtml
+                            |> Query.findAll [ Selector.attribute (Attr.attribute "data-testid" "menu-fullscreen-toggle") ]
+                            |> Query.count (Expect.equal 0)
                     , \_ ->
                         Query.fromHtml disconnectedHtml
                             |> Query.findAll [ Selector.attribute (Attr.attribute "data-xbox-hint" "A") ]

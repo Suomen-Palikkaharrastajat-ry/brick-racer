@@ -89,6 +89,7 @@ type GarageFocus
     | FocusMode2P
     | FocusSlotP1
     | FocusSlotP2
+    | FocusFullscreen
     | FocusAudio
 
 
@@ -123,6 +124,7 @@ type alias GarageViewData =
     , activeSlot : PlayerSlot
     , playerOneTitle : String
     , playerTwoTitle : String
+    , isFullscreen : Bool
     , xboxConnected : Bool
     , xboxFocus : Maybe GarageFocus
     }
@@ -153,6 +155,7 @@ type alias GarageActions msg =
     , onSetPlayerModeTab : PlayerModeTab -> msg
     , onSetRaceMode : RaceMode -> msg
     , onSelectPlayerSlot : PlayerSlot -> msg
+    , onToggleFullscreen : msg
     , onToggleAudio : msg
     , onStartHostMultiplayer : SessionMode -> msg
     , onJoinMultiplayer : String -> msg
@@ -275,7 +278,57 @@ viewHeader data actions =
             , navLabel = "Päävalikko"
             , links = []
             , trailing =
-                [ button
+                [ if data.xboxConnected then
+                    let
+                        fsLabel =
+                            case ( data.language, data.isFullscreen ) of
+                                ( Fi, True ) ->
+                                    "Poistu koko näytöstä"
+
+                                ( Fi, False ) ->
+                                    "Koko näyttö"
+
+                                ( En, True ) ->
+                                    "Exit fullscreen"
+
+                                ( En, False ) ->
+                                    "Fullscreen"
+
+                        fsIcon =
+                            if data.isFullscreen then
+                                FeatherIcons.minimize2
+
+                            else
+                                FeatherIcons.maximize2
+                    in
+                    button
+                        ([ Attr.type_ "button"
+                         , onClick actions.onToggleFullscreen
+                         , Attr.attribute "data-testid" "menu-fullscreen-toggle"
+                         , Attr.attribute "aria-pressed"
+                            (if data.isFullscreen then
+                                "true"
+
+                             else
+                                "false"
+                            )
+                         , Attr.attribute "aria-label" fsLabel
+                         , Attr.title fsLabel
+                         , Tw.classes
+                            [ Tw.p Th.s2
+                            , Tw.rounded_lg
+                            , Tw.text_simple Th.white
+                            , Tw.cursor_pointer
+                            , Bp.hover [ Tw.bg_color (Th.yellow Th.s400), Tw.text_simple Th.black ]
+                            ]
+                         ]
+                            ++ focusBorderStyle (isFocusedTarget data FocusFullscreen)
+                        )
+                        [ fsIcon |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+
+                  else
+                    text ""
+                , button
                     ([ Attr.type_ "button"
                      , onClick actions.onToggleAudio
                      , Tw.classes

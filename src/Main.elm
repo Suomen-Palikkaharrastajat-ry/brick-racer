@@ -281,6 +281,7 @@ type alias Model =
     , tiltPitch : TiltPitch.Pitch
     , gamepad1 : Gamepad.Pad
     , gamepad2 : Gamepad.Pad
+    , isFullscreen : Bool
     , garageFocus : Garage.GarageFocus
     , shareCopiedNotice : Bool
     , raceMode : RaceMode
@@ -343,6 +344,8 @@ type Msg
     | PartIndexLoaded (Result Http.Error PartIndex.PartIndex)
     | PartFetched String (Result Http.Error String)
     | ToggleLanguage
+    | ToggleFullscreen
+    | FullscreenChanged Bool
     | ToggleAudioMute
     | ToggleRaceMode
     | SetPlayerModeTab Garage.PlayerModeTab
@@ -570,6 +573,7 @@ init flags =
                 , tiltPitch = TiltPitch.init
                 , gamepad1 = Gamepad.init
                 , gamepad2 = Gamepad.init
+                , isFullscreen = False
                 , garageFocus = Garage.FocusRace
                 , shareCopiedNotice = False
                 , raceMode = SinglePlayer
@@ -897,6 +901,12 @@ updateRace msg model =
             ( { model | language = nextLang }
             , GamePorts.storeLanguage code
             )
+
+        ToggleFullscreen ->
+            ( model, GamePorts.toggleFullscreen () )
+
+        FullscreenChanged fs ->
+            ( { model | isFullscreen = fs }, Cmd.none )
 
         ToggleAudioMute ->
             let
@@ -1981,6 +1991,12 @@ handleGamepadUpdate raw model =
                                     else
                                         []
                                    )
+                                ++ (if Gamepad.isConnected nextPad then
+                                        [ Garage.FocusFullscreen ]
+
+                                    else
+                                        []
+                                   )
                                 ++ [ Garage.FocusAudio ]
 
                         moveFocus dir =
@@ -2039,6 +2055,9 @@ handleGamepadUpdate raw model =
 
                                 Garage.FocusSlotP2 ->
                                     update (SelectPlayerSlot Garage.SlotPlayer2) m1
+
+                                Garage.FocusFullscreen ->
+                                    update ToggleFullscreen m1
 
                                 Garage.FocusAudio ->
                                     update ToggleAudioMute m1
@@ -4700,6 +4719,7 @@ subscriptions model =
         , GamePorts.tiltSteer TiltSteerChanged
         , GamePorts.tiltOrientationReceived TiltOrientation
         , GamePorts.gamepadState GamepadUpdated
+        , GamePorts.fullscreenChanged FullscreenChanged
         , GamePorts.multiplayerRoomStateChanged MultiplayerRoomChanged
         , GamePorts.multiplayerError MultiplayerError
         , GamePorts.multiplayerVehicleLoaded MultiplayerVehicleLoaded
@@ -4776,6 +4796,7 @@ view model =
                 , activeSlot = model.activeSlot
                 , playerOneTitle = model.playerOneCar |> Maybe.map .title |> Maybe.withDefault garage.title
                 , playerTwoTitle = model.playerTwoCar.title
+                , isFullscreen = model.isFullscreen
                 , xboxConnected = Gamepad.isConnected model.gamepad1
                 , xboxFocus = Just model.garageFocus
                 }
@@ -4796,6 +4817,7 @@ view model =
                 , onSetPlayerModeTab = SetPlayerModeTab
                 , onSetRaceMode = SetRaceMode
                 , onSelectPlayerSlot = SelectPlayerSlot
+                , onToggleFullscreen = ToggleFullscreen
                 , onToggleAudio = ToggleAudioMute
                 , onStartHostMultiplayer = StartHostMultiplayer
                 , onJoinMultiplayer = JoinMultiplayer
