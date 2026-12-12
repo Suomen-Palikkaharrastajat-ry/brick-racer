@@ -904,4 +904,74 @@ xboxUiAndMenuSuite =
                     , \_ -> expectHint "B" resultsHtml
                     ]
                     ()
+        , test "Results screen renders all 4 action buttons even without a gamepad" <|
+            \_ ->
+                let
+                    resultsHtml =
+                        Results.view
+                            { language = En
+                            , map = testMap
+                            , vehicle = analyzed.spec
+                            , finishTimeS = 42.5
+                            , topSpeedKmh = 95.0
+                            , finalIntegrityPct = 100
+                            , splitTimes = [ 20.0 ]
+                            , isNewBest = False
+                            , leaderboard = Leaderboard.empty
+                            , shareCopiedNotice = False
+                            , xboxConnected = False
+                            }
+                            { onRaceAgain = NoOp
+                            , onNewMap = NoOp
+                            , onCopyShareLink = NoOp
+                            , onInspectGarage = NoOp
+                            , onBackToMenu = NoOp
+                            }
+                in
+                Expect.all
+                    [ \_ ->
+                        Query.fromHtml resultsHtml
+                            |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "results-actions") ]
+                            |> Query.findAll [ Selector.tag "button" ]
+                            |> Query.count (Expect.equal 4)
+                    , \_ ->
+                        Query.fromHtml resultsHtml
+                            |> Query.findAll [ Selector.attribute (Attr.attribute "data-xbox-hint" "A") ]
+                            |> Query.count (Expect.equal 0)
+                    ]
+                    ()
+        , test "celebrationAction supports focus navigation, 0.4s grace delay, and direct shortcuts" <|
+            \_ ->
+                let
+                    focusRight =
+                        GamepadControl.celebrationAction 0.1 GamepadControl.FocusCelebRaceAgain { noEdges | dpadRight = True }
+
+                    focusWrapLeft =
+                        GamepadControl.celebrationAction 0.1 GamepadControl.FocusCelebRaceAgain { noEdges | lb = True }
+
+                    earlyA =
+                        GamepadControl.celebrationAction 0.2 GamepadControl.FocusCelebRaceAgain { noEdges | a = True }
+
+                    readyAOnMenu =
+                        GamepadControl.celebrationAction 0.5 GamepadControl.FocusCelebBackToMenu { noEdges | a = True }
+
+                    readyY =
+                        GamepadControl.celebrationAction 0.5 GamepadControl.FocusCelebRaceAgain { noEdges | y = True }
+
+                    readyX =
+                        GamepadControl.celebrationAction 0.5 GamepadControl.FocusCelebRaceAgain { noEdges | x = True }
+
+                    readyB =
+                        GamepadControl.celebrationAction 0.5 GamepadControl.FocusCelebRaceAgain { noEdges | b = True }
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (GamepadControl.CelebMoveFocus GamepadControl.FocusCelebNewMap) focusRight
+                    , \_ -> Expect.equal (GamepadControl.CelebMoveFocus GamepadControl.FocusCelebBackToMenu) focusWrapLeft
+                    , \_ -> Expect.equal GamepadControl.CelebNoAction earlyA
+                    , \_ -> Expect.equal GamepadControl.CelebBackToMenu readyAOnMenu
+                    , \_ -> Expect.equal GamepadControl.CelebNewMap readyY
+                    , \_ -> Expect.equal GamepadControl.CelebOpenBuilder readyX
+                    , \_ -> Expect.equal GamepadControl.CelebBackToMenu readyB
+                    ]
+                    ()
         ]

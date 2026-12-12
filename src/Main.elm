@@ -23,6 +23,7 @@ import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selec
 import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState, RoomStatus(..))
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
+import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h1, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick)
@@ -135,6 +136,7 @@ type ActiveRaceSubphase
         , winner : String
         , confettiSpawned : Bool
         , results : ResultsState
+        , focus : GamepadControl.CelebrationFocus
         }
 
 
@@ -2229,33 +2231,46 @@ handleGamepadUpdate raw model =
                         ( m1, Cmd.none )
 
             RacePage race ->
-                if edges.l3 then
-                    update ToggleAudioMute m1
+                case race.subPhase of
+                    CelebrationPhase celeb ->
+                        if race.graphics.lost then
+                            if GraphicsLoss.gaveUp race.graphics && (edges.b || edges.back) then
+                                update BackToMenu m1
 
-                else
-                    let
-                        stopped =
-                            Vec3.length race.physics.velocity * 3.6 < 1.0
-                    in
-                    case
-                        GamepadControl.raceAction
-                            { lost = race.graphics.lost
-                            , gaveUp = GraphicsLoss.gaveUp race.graphics
-                            , stopped = stopped
-                            }
-                            edges
-                    of
-                        GamepadControl.Respawn ->
-                            update RespawnCheckpoint m1
+                            else
+                                ( m1, Cmd.none )
 
-                        GamepadControl.Restart ->
-                            update RestartRace m1
+                        else
+                            handleCelebrationGamepad race celeb edges m1
 
-                        GamepadControl.ExitToGarage ->
-                            update BackToMenu m1
+                    _ ->
+                        if edges.l3 then
+                            update ToggleAudioMute m1
 
-                        GamepadControl.NoRaceAction ->
-                            ( m1, Cmd.none )
+                        else
+                            let
+                                stopped =
+                                    Vec3.length race.physics.velocity * 3.6 < 1.0
+                            in
+                            case
+                                GamepadControl.raceAction
+                                    { lost = race.graphics.lost
+                                    , gaveUp = GraphicsLoss.gaveUp race.graphics
+                                    , stopped = stopped
+                                    }
+                                    edges
+                            of
+                                GamepadControl.Respawn ->
+                                    update RespawnCheckpoint m1
+
+                                GamepadControl.Restart ->
+                                    update RestartRace m1
+
+                                GamepadControl.ExitToGarage ->
+                                    update BackToMenu m1
+
+                                GamepadControl.NoRaceAction ->
+                                    ( m1, Cmd.none )
 
             FinishLeaderboardPage _ ->
                 if edges.a || edges.start then
@@ -2398,11 +2413,20 @@ handleGamepadUpdate raw model =
                     ( m2, Cmd.none )
 
             RacePage race ->
-                if edges2.y && race.player2 /= Nothing && not race.graphics.lost then
-                    update RespawnCheckpointP2 m2
+                case race.subPhase of
+                    CelebrationPhase celeb ->
+                        if race.graphics.lost then
+                            ( m2, Cmd.none )
 
-                else
-                    ( m2, Cmd.none )
+                        else
+                            handleCelebrationGamepad race celeb edges2 m2
+
+                    _ ->
+                        if edges2.y && race.player2 /= Nothing && not race.graphics.lost then
+                            update RespawnCheckpointP2 m2
+
+                        else
+                            ( m2, Cmd.none )
 
             _ ->
                 ( m2, Cmd.none )
@@ -3527,6 +3551,7 @@ processPhysicsEvents events extraCmds race model =
                     , winner = winnerName
                     , confettiSpawned = True
                     , results = results
+                    , focus = GamepadControl.FocusCelebRaceAgain
                     }
 
             updatedRace =
@@ -5288,7 +5313,7 @@ view model =
                         , touchTuckHeld = model.touch.tuck
                         , touchDriftHeld = model.touch.drift
                         , steerBrakeActive = TouchBrake.braking model.touch.steerTouch
-                        , xboxConnected = Gamepad.isConnected model.gamepad1
+                        , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
                         }
                         { onGoMenu = BackToMenu
                         , onRespawnCheckpoint = RespawnCheckpoint
@@ -5314,9 +5339,13 @@ view model =
             in
             case race.subPhase of
                 CelebrationPhase celeb ->
+                    let
+                        xboxConnected =
+                            Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
+                    in
                     div [ Attr.style "position" "relative", Attr.style "width" "100%", Attr.style "height" "100%", Attr.style "overflow" "hidden" ]
                         [ raceView
-                        , viewCelebrationOverlay model.language celeb
+                        , viewCelebrationOverlay model.language xboxConnected celeb
                         , graphicsNotice
                         ]
 
@@ -5341,7 +5370,7 @@ view model =
                 , isNewBest = res.isNewBest
                 , leaderboard = model.leaderboard
                 , shareCopiedNotice = model.shareCopiedNotice
-                , xboxConnected = Gamepad.isConnected model.gamepad1
+                , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
                 }
                 { onRaceAgain = RestartRace
                 , onNewMap = NewMap
@@ -5545,13 +5574,49 @@ enterGarageFromRaceOrResults doc title vehicle meshes model =
     )
 
 
+handleCelebrationGamepad :
+    RaceState
+    -> { timer : Float, winner : String, confettiSpawned : Bool, results : ResultsState, focus : GamepadControl.CelebrationFocus }
+    -> Gamepad.Edges
+    -> Model
+    -> ( Model, Cmd Msg )
+handleCelebrationGamepad race celeb edges model =
+    case GamepadControl.celebrationAction celeb.timer celeb.focus edges of
+        GamepadControl.CelebMoveFocus nextFocus ->
+            ( { model
+                | page =
+                    RacePage
+                        { race
+                            | subPhase = CelebrationPhase { celeb | focus = nextFocus }
+                        }
+              }
+            , Cmd.none
+            )
+
+        GamepadControl.CelebRaceAgain ->
+            update RestartRace model
+
+        GamepadControl.CelebNewMap ->
+            update NewMap model
+
+        GamepadControl.CelebOpenBuilder ->
+            update InspectInGarage model
+
+        GamepadControl.CelebBackToMenu ->
+            update BackToMenu model
+
+        GamepadControl.CelebNoAction ->
+            ( model, Cmd.none )
+
+
 {-| Celebration overlay presented on top of the 3D race viewport when a car crosses the finish line.
 -}
 viewCelebrationOverlay :
     Language
-    -> { timer : Float, winner : String, confettiSpawned : Bool, results : ResultsState }
+    -> Bool
+    -> { timer : Float, winner : String, confettiSpawned : Bool, results : ResultsState, focus : GamepadControl.CelebrationFocus }
     -> Html Msg
-viewCelebrationOverlay lang celeb =
+viewCelebrationOverlay lang xboxConnected celeb =
     let
         timeFormatted =
             Leaderboard.formatRaceTime celeb.results.finishTimeS
@@ -5561,16 +5626,25 @@ viewCelebrationOverlay lang celeb =
 
         integFormatted =
             String.fromInt celeb.results.finalIntegrityPct ++ "%"
+
+        backLabel =
+            case lang of
+                Fi ->
+                    "Palaa päävalikkoon"
+
+                En ->
+                    "Return to Main Menu"
     in
     div
-        [ Attr.style "position" "absolute"
+        [ Attr.attribute "data-testid" "celebration-overlay"
+        , Attr.style "position" "absolute"
         , Attr.style "inset" "0"
         , Attr.style "display" "flex"
         , Attr.style "flex-direction" "column"
         , Attr.style "align-items" "center"
         , Attr.style "justify-content" "center"
-        , Attr.style "gap" "16px"
-        , Attr.style "background" "radial-gradient(ellipse at center, rgba(5, 19, 29, 0.45) 0%, rgba(5, 19, 29, 0.85) 100%)"
+        , Attr.style "gap" "20px"
+        , Attr.style "background" "radial-gradient(ellipse at center, rgba(5, 19, 29, 0.5) 0%, rgba(5, 19, 29, 0.88) 100%)"
         , Attr.style "z-index" "50"
         , Attr.style "pointer-events" "auto"
         , Attr.style "padding" "24px"
@@ -5638,6 +5712,41 @@ viewCelebrationOverlay lang celeb =
                 text ""
             ]
         , div
+            [ Attr.attribute "data-testid" "celebration-actions"
+            , Attr.style "display" "flex"
+            , Attr.style "flex-wrap" "wrap"
+            , Attr.style "align-items" "center"
+            , Attr.style "justify-content" "center"
+            , Attr.style "gap" "12px"
+            , Attr.style "max-width" "640px"
+            , Attr.style "width" "100%"
+            ]
+            [ celebActionButton xboxConnected
+                (celeb.focus == GamepadControl.FocusCelebRaceAgain)
+                BtnA
+                "celebration-race-again-button"
+                RestartRace
+                (RI18n.raceAgainButton lang)
+            , celebActionButton xboxConnected
+                (celeb.focus == GamepadControl.FocusCelebNewMap)
+                BtnY
+                "celebration-new-map-button"
+                NewMap
+                (RI18n.newMapButton lang)
+            , celebActionButton xboxConnected
+                (celeb.focus == GamepadControl.FocusCelebBuilder)
+                BtnX
+                "celebration-builder-button"
+                InspectInGarage
+                (RI18n.openBuilderButton lang)
+            , celebActionButton xboxConnected
+                (celeb.focus == GamepadControl.FocusCelebBackToMenu)
+                BtnB
+                "celebration-menu-button"
+                BackToMenu
+                backLabel
+            ]
+        , div
             [ Attr.style "display" "flex"
             , Attr.style "gap" "12px"
             , Attr.style "flex-wrap" "wrap"
@@ -5673,39 +5782,74 @@ viewCelebrationOverlay lang celeb =
                 )
                 integFormatted
             ]
-        , div
-            [ Attr.style "display" "flex"
-            , Attr.style "justify-content" "center"
-            , Attr.style "margin-top" "8px"
-            ]
-            [ button
-                [ Attr.type_ "button"
-                , onClick BackToMenu
-                , Attr.attribute "data-testid" "celebration-menu-button"
-                , Attr.style "display" "inline-flex"
-                , Attr.style "align-items" "center"
-                , Attr.style "gap" "8px"
-                , Attr.style "background" Brand.legoYellow
-                , Attr.style "color" Brand.legoBlack
-                , Attr.style "border" "none"
-                , Attr.style "padding" "14px 28px"
-                , Attr.style "border-radius" "12px"
-                , Attr.style "font-weight" "900"
-                , Attr.style "font-size" "16px"
-                , Attr.style "cursor" "pointer"
-                , Attr.style "box-shadow" "0 4px 14px rgba(250, 200, 10, 0.4)"
-                ]
-                [ text
-                    (case lang of
-                        Fi ->
-                            "🏠 Palaa päävalikkoon"
-
-                        En ->
-                            "🏠 Return to Main Menu"
-                    )
-                ]
-            ]
         ]
+
+
+celebActionButton : Bool -> Bool -> Button -> String -> Msg -> String -> Html Msg
+celebActionButton xboxConnected isFocused btn testId clickMsg labelStr =
+    button
+        [ Attr.type_ "button"
+        , onClick clickMsg
+        , Attr.attribute "data-testid" testId
+        , Attr.attribute "data-focused"
+            (if isFocused then
+                "true"
+
+             else
+                "false"
+            )
+        , Attr.style "display" "inline-flex"
+        , Attr.style "align-items" "center"
+        , Attr.style "justify-content" "center"
+        , Attr.style "gap" "8px"
+        , Attr.style "background"
+            (if isFocused then
+                Brand.legoYellow
+
+             else
+                "rgba(15, 23, 42, 0.9)"
+            )
+        , Attr.style "color"
+            (if isFocused then
+                Brand.legoBlack
+
+             else
+                Brand.legoWhite
+            )
+        , Attr.style "border"
+            (if isFocused then
+                "2px solid " ++ Brand.legoYellow
+
+             else
+                "1px solid rgba(255, 255, 255, 0.25)"
+            )
+        , Attr.style "padding"
+            (if isFocused then
+                "14px 26px"
+
+             else
+                "12px 20px"
+            )
+        , Attr.style "border-radius" "12px"
+        , Attr.style "font-weight" "900"
+        , Attr.style "font-size" "15px"
+        , Attr.style "cursor" "pointer"
+        , Attr.style "box-shadow"
+            (if isFocused then
+                "0 4px 18px rgba(250, 200, 10, 0.45)"
+
+             else
+                "0 2px 8px rgba(0, 0, 0, 0.35)"
+            )
+        ]
+        (if xboxConnected then
+            [ XboxHints.badgeSmall btn
+            , span [] [ text labelStr ]
+            ]
+
+         else
+            [ text labelStr ]
+        )
 
 
 {-| Single statistic badge in the celebration overlay.

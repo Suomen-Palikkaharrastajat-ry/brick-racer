@@ -1,8 +1,12 @@
 module Racer.GamepadControl exposing
     ( BaseInput
+    , CelebrationFocus(..)
+    , CelebrationOutcome(..)
     , RaceAction(..)
+    , celebrationAction
     , combine
     , raceAction
+    , stepCelebrationFocus
     )
 
 {-| Combine keyboard, touch and tilt driving inputs with a connected gamepad
@@ -134,3 +138,107 @@ raceAction flags edges =
 
     else
         NoRaceAction
+
+
+{-| Focusable action buttons on the post-race celebration overlay.
+-}
+type CelebrationFocus
+    = FocusCelebRaceAgain
+    | FocusCelebNewMap
+    | FocusCelebBuilder
+    | FocusCelebBackToMenu
+
+
+{-| Discrete outcome of a gamepad input during `CelebrationPhase`.
+-}
+type CelebrationOutcome
+    = CelebNoAction
+    | CelebMoveFocus CelebrationFocus
+    | CelebRaceAgain
+    | CelebNewMap
+    | CelebOpenBuilder
+    | CelebBackToMenu
+
+
+celebrationOrder : List CelebrationFocus
+celebrationOrder =
+    [ FocusCelebRaceAgain
+    , FocusCelebNewMap
+    , FocusCelebBuilder
+    , FocusCelebBackToMenu
+    ]
+
+
+{-| Step focus horizontally across the celebration action bar, wrapping at ends.
+-}
+stepCelebrationFocus : Int -> CelebrationFocus -> CelebrationFocus
+stepCelebrationFocus delta current =
+    let
+        total =
+            List.length celebrationOrder
+
+        idx =
+            celebrationOrder
+                |> List.indexedMap (\i item -> ( i, item ))
+                |> List.filterMap
+                    (\( i, item ) ->
+                        if item == current then
+                            Just i
+
+                        else
+                            Nothing
+                    )
+                |> List.head
+                |> Maybe.withDefault 0
+
+        nextIdx =
+            modBy total (idx + delta)
+    in
+    celebrationOrder
+        |> List.drop nextIdx
+        |> List.head
+        |> Maybe.withDefault FocusCelebRaceAgain
+
+
+{-| Map gamepad button edges during the post-goal celebration overlay.
+
+Applies a 0.4s grace period after crossing the finish line so players still
+holding buttons from the race do not accidentally dismiss the end screen.
+
+-}
+celebrationAction : Float -> CelebrationFocus -> Gamepad.Edges -> CelebrationOutcome
+celebrationAction timer focus edges =
+    if Gamepad.navLeft edges || edges.lb then
+        CelebMoveFocus (stepCelebrationFocus -1 focus)
+
+    else if Gamepad.navRight edges || edges.rb then
+        CelebMoveFocus (stepCelebrationFocus 1 focus)
+
+    else if timer < 0.4 then
+        CelebNoAction
+
+    else if edges.a || edges.start then
+        case focus of
+            FocusCelebRaceAgain ->
+                CelebRaceAgain
+
+            FocusCelebNewMap ->
+                CelebNewMap
+
+            FocusCelebBuilder ->
+                CelebOpenBuilder
+
+            FocusCelebBackToMenu ->
+                CelebBackToMenu
+
+    else if edges.y then
+        CelebNewMap
+
+    else if edges.x then
+        CelebOpenBuilder
+
+    else if edges.b || edges.back then
+        CelebBackToMenu
+
+    else
+        CelebNoAction

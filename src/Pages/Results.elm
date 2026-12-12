@@ -20,7 +20,6 @@ import Racer.Leaderboard as Leaderboard exposing (Leaderboard)
 import Racer.Types exposing (VehicleSpec)
 import Tailwind as Tw
 import Tailwind.Theme as Th
-import UI.Button as Button
 
 
 {-| View-model snapshot for rendering race finish results.
@@ -160,60 +159,39 @@ view data actions =
 
             -- Action Buttons
             , div [ Attr.attribute "data-testid" "results-actions", Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.items_center, Tw.justify_center, Tw.gap Th.s3, Tw.pt Th.s2 ] ]
-                (if data.xboxConnected then
-                    [ xboxActionButton BtnA
-                        actions.onRaceAgain
-                        (case lang of
-                            I18n.Fi ->
-                                "Uusi kisa"
+                [ actionButton data.xboxConnected
+                    BtnA
+                    actions.onRaceAgain
+                    (RI18n.raceAgainButton lang)
+                    True
+                , actionButton data.xboxConnected
+                    BtnY
+                    actions.onNewMap
+                    (RI18n.newMapButton lang)
+                    False
+                , actionButton data.xboxConnected
+                    BtnX
+                    actions.onInspectGarage
+                    (RI18n.openBuilderButton lang)
+                    False
+                , actionButton data.xboxConnected
+                    BtnB
+                    actions.onBackToMenu
+                    (case lang of
+                        I18n.Fi ->
+                            "Palaa päävalikkoon"
 
-                            I18n.En ->
-                                "Race Again"
-                        )
-                        True
-                    , xboxActionButton BtnY
-                        actions.onNewMap
-                        (case lang of
-                            I18n.Fi ->
-                                "Uusi rata"
-
-                            I18n.En ->
-                                "New Map"
-                        )
-                        False
-                    , xboxActionButton BtnX
-                        actions.onInspectGarage
-                        (RI18n.openBuilderButton lang)
-                        False
-                    , xboxActionButton BtnB
-                        actions.onBackToMenu
-                        (case lang of
-                            I18n.Fi ->
-                                "Palaa päävalikkoon"
-
-                            I18n.En ->
-                                "Return to Main Menu"
-                        )
-                        False
-                    ]
-
-                 else
-                    [ Button.primaryOnDark actions.onBackToMenu
-                        (case lang of
-                            I18n.Fi ->
-                                "Palaa päävalikkoon"
-
-                            I18n.En ->
-                                "Return to Main Menu"
-                        )
-                    ]
-                )
+                        I18n.En ->
+                            "Return to Main Menu"
+                    )
+                    False
+                ]
             ]
         ]
 
 
-xboxActionButton : Button -> msg -> String -> Bool -> Html msg
-xboxActionButton btn clickMsg labelStr isPrimary =
+actionButton : Bool -> Button -> msg -> String -> Bool -> Html msg
+actionButton xboxConnected btn clickMsg labelStr isPrimary =
     button
         [ Attr.type_ "button"
         , onClick clickMsg
@@ -240,9 +218,14 @@ xboxActionButton btn clickMsg labelStr isPrimary =
                 "1px solid rgba(255, 255, 255, 0.25)"
             )
         ]
-        [ XboxHints.badgeSmall btn
-        , span [] [ text labelStr ]
-        ]
+        (if xboxConnected then
+            [ XboxHints.badgeSmall btn
+            , span [] [ text labelStr ]
+            ]
+
+         else
+            [ text labelStr ]
+        )
 
 
 metricBox : String -> String -> String -> Html msg
