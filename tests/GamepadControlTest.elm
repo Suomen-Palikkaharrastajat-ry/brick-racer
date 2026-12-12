@@ -15,6 +15,7 @@ import Html.Attributes as Attr
 import I18n exposing (Language(..))
 import LDraw.Catalog as Catalog
 import LDraw.Document as Document
+import Main
 import Math.Vector3 as Vec3
 import Pages.Build as Build
 import Pages.Garage as Garage
@@ -22,6 +23,8 @@ import Pages.Race as Race
 import Pages.Results as Results
 import Racer.Analyze as Analyze
 import Racer.Camera as RacerCamera
+import Racer.CoursePreview as CoursePreview
+import Racer.Editor as Editor
 import Racer.GamepadControl as GamepadControl exposing (BaseInput, RaceAction(..))
 import Racer.HUD as HUD
 import Racer.Ingest as Ingest
@@ -31,6 +34,7 @@ import Racer.Scenery as Scenery
 import Racer.TerrainMesh as TerrainMesh
 import Racer.Track as Track
 import Racer.Types exposing (RaceMode(..))
+import Studio.Core as Core
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
@@ -46,8 +50,7 @@ type TestMsg
     | NoOpSeason (Map.Pick Map.Season)
     | NoOpWeather (Map.Pick Map.WeatherKind)
     | NoOpMenu Garage.MenuPanel
-    | NoOpTab Garage.PlayerModeTab
-    | NoOpMode RaceMode
+    | NoOpPlayMode Garage.PlayMode
     | NoOpSlot Garage.PlayerSlot
 
 
@@ -189,7 +192,7 @@ xboxUiAndMenuSuite =
         emptyMesh =
             WebGL.triangles []
 
-        testGarageData xboxConn mode focusMaybe =
+        testGarageData xboxConn playMode focusMaybe =
             { language = En
             , vehicle = analyzed.spec
             , meshes = analyzed.meshes
@@ -201,6 +204,7 @@ xboxUiAndMenuSuite =
             , partsTotal = 1
             , selection = Map.anySelection
             , map = testMap
+            , coursePreview = CoursePreview.fromTrack testTrack
             , seedText = "1"
             , editingSeed = False
             , menuPanel = Garage.WorldPanel
@@ -208,10 +212,11 @@ xboxUiAndMenuSuite =
             , leaderboard = Leaderboard.empty
             , viewportWidth = 1280
             , viewportHeight = 720
-            , raceMode = mode
+            , playMode = playMode
+            , noDamage = False
+            , showGhost = True
             , audioMuted = False
             , roomCode = ""
-            , playerModeTab = Garage.HotSeatTab
             , multiplayer = Nothing
             , shareCopiedNotice = False
             , baseUrl = "https://pienajot.palikkaharrastajat.fi"
@@ -219,6 +224,7 @@ xboxUiAndMenuSuite =
             , playerOneTitle = "Kart 1"
             , playerTwoTitle = "Kart 2"
             , isFullscreen = False
+            , helpOpen = False
             , xboxConnected = xboxConn
             , xboxFocus = focusMaybe
             }
@@ -238,12 +244,14 @@ xboxUiAndMenuSuite =
             , onSetMenuPanel = NoOpMenu
             , onRandomSeed = NoOp
             , onUsePreviousMap = NoOp
-            , onSetPlayerModeTab = NoOpTab
-            , onSetRaceMode = NoOpMode
+            , onSetPlayMode = NoOpPlayMode
             , onSelectPlayerSlot = NoOpSlot
+            , onToggleNoDamage = NoOp
+            , onToggleShowGhost = NoOp
             , onToggleFullscreen = NoOp
             , onToggleAudio = NoOp
-            , onStartHostMultiplayer = \_ -> NoOp
+            , onToggleLanguage = NoOp
+            , onToggleHelp = NoOp
             , onJoinMultiplayer = NoOpString
             , onRoomCodeChanged = NoOpString
             , onOpenQrScanner = NoOp
@@ -311,20 +319,31 @@ xboxUiAndMenuSuite =
                 |> Query.has [ Selector.attribute (Attr.attribute "data-xbox-hint" code) ]
     in
     describe "Xbox UI hints & full-game controls"
-        [ test "Garage replaces icons with Xbox hints and focuses target when connected" <|
+        [ test "Garage renders 3-card Track/Racers/Settings layout, always-visible fullscreen, help modal, and Xbox hints" <|
             \_ ->
                 let
                     connectedHtml =
-                        Garage.view (testGarageData True SplitScreenTwoPlayer (Just Garage.FocusBuild)) garageActions
+                        Garage.view (testGarageData True Garage.HotSeatTwoPlayer (Just Garage.FocusBuild)) garageActions
 
                     disconnectedHtml =
-                        Garage.view (testGarageData False SinglePlayer Nothing) garageActions
+                        Garage.view (testGarageData False Garage.SoloPlay Nothing) garageActions
+
+                    helpData =
+                        let
+                            base =
+                                testGarageData True Garage.OnlineTwoPlayer (Just Garage.FocusModeOnline2P)
+                        in
+                        { base | helpOpen = True, noDamage = True, isFullscreen = True }
+
+                    helpHtml =
+                        Garage.view helpData garageActions
                 in
                 Expect.all
                     [ \_ -> expectHint "A" connectedHtml
                     , \_ -> expectHint "X" connectedHtml
                     , \_ -> expectHint "Y" connectedHtml
                     , \_ -> expectHint "View" connectedHtml
+                    , \_ -> expectHint "Start" connectedHtml
                     , \_ -> expectHint "LB" connectedHtml
                     , \_ -> expectHint "RB" connectedHtml
                     , \_ ->
@@ -333,15 +352,42 @@ xboxUiAndMenuSuite =
                             |> Query.has [ Selector.style "outline" ("3px solid " ++ Brand.legoYellow) ]
                     , \_ ->
                         Query.fromHtml connectedHtml
-                            |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "menu-fullscreen-toggle") ]
+                            |> Query.has
+                                [ Selector.attribute (Attr.attribute "data-testid" "track-steepness-toggle")
+                                , Selector.attribute (Attr.attribute "data-testid" "track-course-preview")
+                                , Selector.attribute (Attr.attribute "data-testid" "mode-solo")
+                                , Selector.attribute (Attr.attribute "data-testid" "mode-hotseat")
+                                , Selector.attribute (Attr.attribute "data-testid" "mode-online-2p")
+                                , Selector.attribute (Attr.attribute "data-testid" "mode-online-8p")
+                                , Selector.attribute (Attr.attribute "data-testid" "crew-mode-visual")
+                                , Selector.attribute (Attr.attribute "data-testid" "crew-join-row")
+                                , Selector.attribute (Attr.attribute "data-testid" "config-section")
+                                , Selector.attribute (Attr.attribute "data-testid" "no-damage-toggle")
+                                , Selector.attribute (Attr.attribute "data-testid" "ghost-toggle")
+                                , Selector.attribute (Attr.attribute "data-testid" "audio-toggle")
+                                , Selector.attribute (Attr.attribute "data-testid" "fullscreen-toggle")
+                                , Selector.attribute (Attr.attribute "data-testid" "header-language-toggle")
+                                , Selector.attribute (Attr.attribute "data-testid" "header-help-button")
+                                ]
                     , \_ ->
                         Query.fromHtml disconnectedHtml
-                            |> Query.findAll [ Selector.attribute (Attr.attribute "data-testid" "menu-fullscreen-toggle") ]
-                            |> Query.count (Expect.equal 0)
+                            |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "config-controls-row") ]
+                            |> Query.has [ Selector.attribute (Attr.attribute "data-testid" "fullscreen-toggle") ]
                     , \_ ->
                         Query.fromHtml disconnectedHtml
                             |> Query.findAll [ Selector.attribute (Attr.attribute "data-xbox-hint" "A") ]
                             |> Query.count (Expect.equal 0)
+                    , \_ ->
+                        Query.fromHtml helpHtml
+                            |> Query.has
+                                [ Selector.attribute (Attr.attribute "data-testid" "garage-help-panel")
+                                , Selector.attribute (Attr.attribute "data-testid" "garage-help-controls")
+                                , Selector.attribute (Attr.attribute "data-mode" "online-2p")
+                                ]
+                    , \_ ->
+                        Query.fromHtml helpHtml
+                            |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "config-status-row") ]
+                            |> Query.has [ Selector.text "Fullscreen" ]
                     ]
                     ()
         , test "Builder displays Xbox toolbar hints when connected and supports gamepad editing & Right Stick orbit" <|
@@ -362,7 +408,7 @@ xboxUiAndMenuSuite =
                     ( stepBuild, _, _ ) =
                         Build.handleGamepad connectedPad { noEdges | l3 = True } xboxBuild
 
-                    orbitedBuild =
+                    ( orbitedBuild, _ ) =
                         Build.tickGamepad 0.5 { connectedPad | rightX = 1.0 } xboxBuild
 
                     html =
@@ -388,6 +434,386 @@ xboxUiAndMenuSuite =
                     , \_ -> expectHint "RT" html
                     , \_ -> expectHint "LT" html
                     , \_ -> expectHint "X" html
+                    ]
+                    ()
+        , test "Builder extra controls: unselected LS selection/category cycle, Y reselect, LT/RT zoom, Y chord 4-way turn, View duplicate, X redo, repeat, drawer jump/close, R3 group lock, and Start help modal" <|
+            \_ ->
+                case Editor.bases of
+                    base :: _ ->
+                        let
+                            cfg =
+                                { ldrawBase = ""
+                                , ldrawFallbackBase = ""
+                                , supportsPointerEvents = True
+                                , language = En
+                                , width = 1024
+                                , height = 768
+                                }
+
+                            initial =
+                                Build.init cfg (Just base) base.document
+                                    |> Tuple.first
+                                    |> Build.setXboxConnected True
+
+                            countOf b =
+                                List.length (Document.flattenedPlacements (Build.document b))
+
+                            mainMatrices b =
+                                Document.mainPlacements (Build.document b)
+                                    |> List.map .matrix
+
+                            -- 1. Add brick, duplicate with View, deselect with B, cycle selection with LS Left, reselect with Y
+                            ( added, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | a = True } initial
+
+                            ( duplicated, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | back = True } added
+
+                            ( deselected, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | b = True } duplicated
+
+                            ( cycledBack, _, _ ) =
+                                Build.handleGamepad { connectedPad | leftX = -0.8 } { noEdges | stickLeft = True } deselected
+
+                            ( reselected, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | y = True } deselected
+
+                            -- 2. Category jump on unselected LS Down
+                            ( catJumped, _, _ ) =
+                                Build.handleGamepad { connectedPad | leftY = 0.8 } { noEdges | stickDown = True } deselected
+
+                            -- 3. Analog LT / RT zoom when unselected, ignored when selected
+                            ( zoomedIn, _ ) =
+                                Build.tickGamepad 0.25 { connectedPad | rt = 0.9 } deselected
+
+                            ( zoomedOut, _ ) =
+                                Build.tickGamepad 0.25 { connectedPad | lt = 0.9 } deselected
+
+                            ( selectedNoZoom, _ ) =
+                                Build.tickGamepad 0.25 { connectedPad | rt = 0.9 } added
+
+                            -- 4. Y tap rotates right on release; Y chord + DPad Left rotates left without extra TurnRight on release; Y chord + DPad Up tips forward
+                            ( yPressed, _, _ ) =
+                                Build.handleGamepad { connectedPad | y = True } { noEdges | y = True } added
+
+                            ( yReleasedTap, _, _ ) =
+                                Build.handleGamepad connectedPad noEdges yPressed
+
+                            ( yHeldForChord, _, _ ) =
+                                Build.handleGamepad { connectedPad | y = True } { noEdges | y = True } added
+
+                            ( chordLeft, _, _ ) =
+                                Build.handleGamepad { connectedPad | y = True, dpadLeft = True } { noEdges | dpadLeft = True } yHeldForChord
+
+                            ( chordLeftReleased, _, _ ) =
+                                Build.handleGamepad connectedPad noEdges chordLeft
+
+                            ( yHeldForTip, _, _ ) =
+                                Build.handleGamepad { connectedPad | y = True } { noEdges | y = True } added
+
+                            ( chordTip, _, _ ) =
+                                Build.handleGamepad { connectedPad | y = True, dpadUp = True } { noEdges | dpadUp = True } yHeldForTip
+
+                            -- 5. X deletes, B undoes when unselected, X redoes when unselected
+                            ( deletedBrick, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | x = True } added
+
+                            ( undoneDelete, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | b = True } deletedBrick
+
+                            ( redoneDelete, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | x = True } undoneDelete
+
+                            -- 6. Held LS auto-repeat moves selected brick further than one step
+                            ( firstNudge, _, _ ) =
+                                Build.handleGamepad { connectedPad | leftX = 0.9 } { noEdges | stickRight = True } added
+
+                            ( repeatWait, _ ) =
+                                Build.tickGamepad 0.35 { connectedPad | leftX = 0.9 } firstNudge
+
+                            ( repeatSecond, _ ) =
+                                Build.tickGamepad 0.15 { connectedPad | leftX = 0.9 } repeatWait
+
+                            -- 7. AllBricksTab: RT category jump, DPad Down row jump, B closes AllBricksTab / BasesTab / ImportBuildTab / ReviewTab
+                            ( catalogOpened, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | rb = True } initial
+
+                            ( jumpedCategory, _, _ ) =
+                                Build.handleGamepad { connectedPad | rt = 0.9 } { noEdges | rt = True } catalogOpened
+
+                            ( rowDown, _, _ ) =
+                                Build.handleGamepad { connectedPad | dpadDown = True } { noEdges | dpadDown = True } catalogOpened
+
+                            ( closedCatalog, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | b = True } catalogOpened
+
+                            ( importOpened, _, _ ) =
+                                Build.update (Build.SelectTab Build.ImportBuildTab) initial
+
+                            ( closedImport, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | b = True } importOpened
+
+                            ( reviewOpened, _, _ ) =
+                                Build.update (Build.SelectTab Build.ReviewTab) initial
+
+                            ( closedReview, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | b = True } reviewOpened
+
+                            -- 8. R3 unlocks starter base when base is selected (showing R3 on base-lock), and toggles group lock on user bricks (showing R3 on group-lock)
+                            ( baseSelectedBuild, _, _ ) =
+                                Build.handleGamepad { connectedPad | leftX = -0.8 } { noEdges | stickLeft = True } initial
+
+                            baseSelectedHtml =
+                                Build.view baseSelectedBuild
+
+                            ( baseDuplicateBlocked, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | back = True } baseSelectedBuild
+
+                            ( baseUnlocked, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | r3 = True } baseSelectedBuild
+
+                            nonBaseIds =
+                                Document.mainPlacements (Build.document duplicated)
+                                    |> List.filter (not << Editor.isBasePlacement base)
+                                    |> List.map .id
+
+                            ( twoBricksSelected, _, _ ) =
+                                Build.update (Build.SelectPlacements nonBaseIds) duplicated
+
+                            twoBricksHtml =
+                                Build.view twoBricksSelected
+
+                            ( userGroupLocked, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | r3 = True } twoBricksSelected
+
+                            -- 9. Start opens Help modal (not Finish); B closes, X leaves, A finishes
+                            ( helpOpened, _, helpOpenOutcome ) =
+                                Build.handleGamepad connectedPad { noEdges | start = True } added
+
+                            helpHtml =
+                                Build.view helpOpened
+
+                            ( helpClosed, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | b = True } helpOpened
+
+                            ( _, _, leaveOutcome ) =
+                                Build.handleGamepad connectedPad { noEdges | x = True } helpOpened
+
+                            ( _, _, finishOutcome ) =
+                                Build.handleGamepad connectedPad { noEdges | a = True } helpOpened
+
+                            isFinished outcome =
+                                case outcome of
+                                    Build.Finished _ ->
+                                        True
+
+                                    _ ->
+                                        False
+                        in
+                        Expect.all
+                            [ \_ -> Expect.equal (countOf added + 1) (countOf duplicated)
+                            , \_ -> Expect.equal False (Core.hasSelection deselected.studio)
+                            , \_ -> Expect.equal True (Core.hasSelection cycledBack.studio)
+                            , \_ -> Expect.equal duplicated.studio.selection reselected.studio.selection
+                            , \_ -> Expect.notEqual deselected.activePart catJumped.activePart
+                            , \_ -> Expect.lessThan deselected.studio.viewport.camera.distance zoomedIn.studio.viewport.camera.distance
+                            , \_ -> Expect.greaterThan deselected.studio.viewport.camera.distance zoomedOut.studio.viewport.camera.distance
+                            , \_ -> Expect.within (Expect.Absolute 0.0001) added.studio.viewport.camera.distance selectedNoZoom.studio.viewport.camera.distance
+                            , \_ -> Expect.notEqual (mainMatrices added) (mainMatrices yReleasedTap)
+                            , \_ -> Expect.notEqual (mainMatrices added) (mainMatrices chordLeft)
+                            , \_ -> Expect.equal (mainMatrices chordLeft) (mainMatrices chordLeftReleased)
+                            , \_ -> Expect.notEqual (mainMatrices added) (mainMatrices chordTip)
+                            , \_ -> Expect.equal (countOf added) (countOf undoneDelete)
+                            , \_ -> Expect.equal (countOf deletedBrick) (countOf redoneDelete)
+                            , \_ -> Expect.notEqual (mainMatrices firstNudge) (mainMatrices repeatSecond)
+                            , \_ -> Expect.greaterThan 1 jumpedCategory.drawerCursor
+                            , \_ -> Expect.greaterThan 1 rowDown.drawerCursor
+                            , \_ -> Expect.equal Build.BuildBricksTab closedCatalog.activeTab
+                            , \_ -> Expect.equal Build.BuildBricksTab closedImport.activeTab
+                            , \_ -> Expect.equal Build.BuildBricksTab closedReview.activeTab
+                            , \_ -> Expect.equal True (Core.hasSelection baseSelectedBuild.studio)
+                            , \_ -> Expect.equal (countOf baseSelectedBuild) (countOf baseDuplicateBlocked)
+                            , \_ ->
+                                Query.fromHtml baseSelectedHtml
+                                    |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "base-lock") ]
+                                    |> Query.has [ Selector.attribute (Attr.attribute "data-xbox-hint" "R3") ]
+                            , \_ -> Expect.equal False baseUnlocked.baseLocked
+                            , \_ ->
+                                Query.fromHtml twoBricksHtml
+                                    |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "group-lock") ]
+                                    |> Query.has [ Selector.attribute (Attr.attribute "data-xbox-hint" "R3") ]
+                            , \_ -> Expect.equal Core.GroupLockLocked (Core.groupLock userGroupLocked.studio)
+                            , \_ -> Expect.equal Build.Stay helpOpenOutcome
+                            , \_ -> Expect.equal True helpOpened.helpOpen
+                            , \_ ->
+                                Query.fromHtml helpHtml
+                                    |> Query.has
+                                        [ Selector.attribute (Attr.attribute "data-testid" "build-help-panel")
+                                        , Selector.attribute (Attr.attribute "data-testid" "build-help-gamepad")
+                                        , Selector.attribute (Attr.attribute "data-testid" "build-help-actions")
+                                        ]
+                            , \_ -> Expect.equal False helpClosed.helpOpen
+                            , \_ -> Expect.equal Build.Quit leaveOutcome
+                            , \_ -> Expect.equal True (isFinished finishOutcome)
+                            ]
+                            ()
+
+                    [] ->
+                        Expect.fail "expected at least one starter base"
+        , test "Main menu settings, auto-2P on 2nd gamepad connect, P2 car mirroring & builder, Help modal, and P2 slot-1 race respawn" <|
+            \_ ->
+                let
+                    initFlags : Main.Flags
+                    initFlags =
+                        { ldrawBase = ""
+                        , ldrawFallbackBase = ""
+                        , indicesBase = ""
+                        , initialHash = ""
+                        , initialBytes = Nothing
+                        , predecodedInitialBytes = Nothing
+                        , coarsePointer = False
+                        , language = "en"
+                        , savedAudioMuted = False
+                        , savedLeaderboardJson = ""
+                        , baseUrl = "https://pienajot.palikkaharrastajat.fi/"
+                        , supportsPointerEvents = True
+                        }
+
+                    ( m0, _ ) =
+                        Main.init initFlags
+
+                    pressPad pad model =
+                        Main.update (Main.GamepadUpdated pad) model
+                            |> Tuple.first
+
+                    stepRight m =
+                        m
+                            |> pressPad { connectedPad | dpadRight = True }
+                            |> pressPad connectedPad
+
+                    -- 1. Start opens Garage Help modal, B closes it
+                    mHelpOpened =
+                        m0
+                            |> pressPad connectedPad
+                            |> pressPad { connectedPad | start = True }
+                            |> pressPad connectedPad
+
+                    mHelpClosed =
+                        mHelpOpened
+                            |> pressPad { connectedPad | b = True }
+                            |> pressPad connectedPad
+
+                    -- 2. Navigate focus from FocusRace(1) to FocusModeOnline2P(9) & FocusNoDamage(11)
+                    -- Focus order in Solo: 0:Build, 1:Race, 2:Seed, 3:Biome, 4:Season, 5:Weather, 6:Steepness,
+                    -- 7:Mode1P, 8:Mode2P, 9:ModeOnline2P, 10:ModeOnline8P, 11:NoDamage, 12:ShowGhost, ...
+                    mAtOnline2P =
+                        mHelpClosed
+                            |> stepRight
+                            |> stepRight
+                            |> stepRight
+                            |> stepRight
+                            |> stepRight
+                            |> stepRight
+                            |> stepRight
+                            |> stepRight
+                            |> pressPad { connectedPad | a = True }
+                            |> pressPad connectedPad
+
+                    mNoDamageToggled =
+                        mAtOnline2P
+                            |> stepRight
+                            |> stepRight
+                            |> pressPad { connectedPad | a = True }
+                            |> pressPad connectedPad
+
+                    -- 3. Connecting 2nd gamepad (slot 1) on SetupPage in SoloPlay auto-enables HotSeatTwoPlayer
+                    p2Neutral =
+                        { connectedPad | slot = 1 }
+
+                    mAuto2P =
+                        pressPad p2Neutral m0
+
+                    -- 4. P2 presses X on SetupPage -> selects SlotPlayer2 and opens BuildPage; P2 A adds a brick
+                    mP2InBuilder =
+                        mAuto2P
+                            |> pressPad { p2Neutral | x = True }
+                            |> pressPad p2Neutral
+
+                    p2BuildPartsBefore =
+                        case mP2InBuilder.page of
+                            Main.BuildPage b ->
+                                List.length (Document.flattenedPlacements (Build.document b))
+
+                            _ ->
+                                0
+
+                    mP2AddedBrick =
+                        mP2InBuilder
+                            |> pressPad { p2Neutral | a = True }
+                            |> pressPad p2Neutral
+
+                    p2BuildPartsAfter =
+                        case mP2AddedBrick.page of
+                            Main.BuildPage b ->
+                                List.length (Document.flattenedPlacements (Build.document b))
+
+                            _ ->
+                                0
+
+                    -- 5. P2 defaults to mirroring P1 when playerTwoCar == Nothing; P2 slot-1 Y respawns P2 in 2P race
+                    ( mRace, _ ) =
+                        Main.update Main.GarageToRace mAuto2P
+
+                    mMovedP2 =
+                        case mRace.page of
+                            Main.RacePage race ->
+                                case race.player2 of
+                                    Just p2 ->
+                                        let
+                                            phys =
+                                                p2.physics
+
+                                            movedPhys =
+                                                { phys | position = Vec3.vec3 99.0 99.0 99.0 }
+                                        in
+                                        { mRace | page = Main.RacePage { race | player2 = Just { p2 | physics = movedPhys } } }
+
+                                    Nothing ->
+                                        mRace
+
+                            _ ->
+                                mRace
+
+                    mRespawnedP2 =
+                        mMovedP2
+                            |> pressPad p2Neutral
+                            |> pressPad { p2Neutral | y = True }
+
+                    p2PosAfter =
+                        case mRespawnedP2.page of
+                            Main.RacePage race ->
+                                race.player2 |> Maybe.map (.physics >> .position >> Vec3.getX)
+
+                            _ ->
+                                Nothing
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True mHelpOpened.garageHelpOpen
+                    , \_ -> Expect.equal False mHelpClosed.garageHelpOpen
+                    , \_ -> Expect.equal Garage.OnlineTwoPlayer mAtOnline2P.playMode
+                    , \_ -> Expect.equal True mNoDamageToggled.noDamage
+                    , \_ -> Expect.equal Garage.HotSeatTwoPlayer mAuto2P.playMode
+                    , \_ -> Expect.equal SplitScreenTwoPlayer mAuto2P.raceMode
+                    , \_ -> Expect.equal Nothing mAuto2P.playerTwoCar
+                    , \_ -> Expect.equal Garage.SlotPlayer2 mP2InBuilder.activeSlot
+                    , \_ -> Expect.greaterThan p2BuildPartsBefore p2BuildPartsAfter
+                    , \_ ->
+                        case p2PosAfter of
+                            Just x ->
+                                Expect.notWithin (Expect.Absolute 1.0) 99.0 x
+
+                            Nothing ->
+                                Expect.fail "expected Player 2 to be present in 2P race"
                     ]
                     ()
         , test "Race HUD and 2P split-screen show Xbox badges when connected" <|

@@ -1,5 +1,7 @@
 module Racer.I18n exposing
     ( audioMutedLabel
+    , audioOffLabel
+    , audioOnLabel
     , audioUnmutedLabel
     , baseLockCaption
     , baseLockedLabel
@@ -9,6 +11,10 @@ module Racer.I18n exposing
     , bothPlayersReady
     , buildCarHeading
     , buildCarHint
+    , buildCarModeHelp
+    , buildControlsHelp
+    , buildGamepadHelp
+    , buildHelpTitle
     , buildHistoryAge
     , buildHistoryCurrent
     , buildHistoryEmpty
@@ -23,6 +29,7 @@ module Racer.I18n exposing
     , clipboardEmpty
     , clipboardUnavailable
     , closeDialog
+    , configHeading
     , copyBuildCodeButton
     , copyRoomLinkButton
     , copySeedLabel
@@ -32,15 +39,24 @@ module Racer.I18n exposing
     , crashReasonText
     , createGridRoomButton
     , createTwoPlayerRoomButton
+    , crewVisualLabel
     , damageLabel
+    , damageOnLabel
     , defaultPresetSectionTitle
     , dropHintLabel
     , dropZoneButton
     , editCarButton
     , editSeedLabel
+    , exitFullscreenLabel
     , exitRaceLabel
     , finishedHeadline
+    , fullscreenLabel
     , garageClearanceLabel
+    , garageHelpCars
+    , garageHelpControls
+    , garageHelpMultiplayer
+    , garageHelpTitle
+    , garageHelpTrack
     , garageInspectTitle
     , garageMassLabel
     , garageReadyToRoll
@@ -49,6 +65,8 @@ module Racer.I18n exposing
     , garageTab
     , garageTooFewWheelsHint
     , garageWheelsLabel
+    , ghostCarOffLabel
+    , ghostCarOnLabel
     , goBanner
     , graphicsBackToGarage
     , graphicsFailed
@@ -57,12 +75,15 @@ module Racer.I18n exposing
     , groupLockedLabel
     , groupOpenLabel
     , handbrakeHint
+    , helpLabel
     , hotSeatSingleDesc
     , hotSeatSplitDesc
     , hotSeatTabLabel
     , inspectCarButton
     , joinRoomButton
+    , languageSwitchLabel
     , leaveRoomButton
+    , leaveWithoutSaving
     , mapPickerLabels
     , mapTitle
     , menuCourseTab
@@ -80,6 +101,7 @@ module Racer.I18n exposing
     , networkTwoPlayersTitle
     , newMapButton
     , newRecordBadge
+    , noDamageLabel
     , openBuildTab
     , openBuilderButton
     , openBuilderSubtext
@@ -98,6 +120,7 @@ module Racer.I18n exposing
     , qrTooLarge
     , raceAgainButton
     , raceAnywayButton
+    , racersHeading
     , randomWorldLabel
     , readyToRaceBanner
     , recoveryHint
@@ -126,6 +149,7 @@ module Racer.I18n exposing
     , steerBrakeLabel
     , steeringMechName
     , surfaceName
+    , toTheGarageLabel
     , validationDetail
     , validationTitle
     , waitingForHostToStart
@@ -2123,3 +2147,291 @@ qrScanNotACar lang =
 
         En ->
             "The scanned build could not be read as a car."
+
+
+{-| Tooltip / aria-label for the fullscreen toggle button when windowed.
+-}
+fullscreenLabel : Language -> String
+fullscreenLabel lang =
+    case lang of
+        Fi ->
+            "Koko näyttö"
+
+        En ->
+            "Fullscreen"
+
+
+{-| Tooltip / aria-label for the fullscreen toggle button when in fullscreen.
+-}
+exitFullscreenLabel : Language -> String
+exitFullscreenLabel lang =
+    case lang of
+        Fi ->
+            "Poistu koko näytöstä"
+
+        En ->
+            "Exit fullscreen"
+
+
+{-| Tooltip / aria-label for the help button in the builder top bar.
+-}
+helpLabel : Language -> String
+helpLabel lang =
+    case lang of
+        Fi ->
+            "Ohje"
+
+        En ->
+            "Help"
+
+
+{-| Title of the car builder help modal.
+-}
+buildHelpTitle : Language -> String
+buildHelpTitle lang =
+    case lang of
+        Fi ->
+            "Auton rakentaminen"
+
+        En ->
+            "Building a car"
+
+
+{-| Overview paragraph in the car builder help modal.
+-}
+buildCarModeHelp : Language -> String
+buildCarModeHelp lang =
+    case lang of
+        Fi ->
+            "Rakenna mäkiauto alustan päälle. Hyvässä autossa on pyörät, istuin, ohjauspyörä ja tasapainoinen painopiste."
+
+        En ->
+            "Build a soapbox car on the starter base. A good car has wheels, a seat, a steering wheel and a balanced centre of mass."
+
+
+{-| Builder help row on mouse and touch controls.
+-}
+buildControlsHelp : Language -> String
+buildControlsHelp lang =
+    case lang of
+        Fi ->
+            "Vedä palikkaa siirtääksesi, tyhjää tilaa liikuttaaksesi kameraa, kahdella sormella tai oikealla napilla kierrä."
+
+        En ->
+            "Drag a brick to move, empty space to pan, two fingers or right drag to orbit."
+
+
+{-| Builder help row on Xbox / standard gamepad controls.
+-}
+buildGamepadHelp : Language -> String
+buildGamepadHelp lang =
+    case lang of
+        Fi ->
+            "Peliohjain (Xbox): RS kamera, R3 sovita/lukko, LT/RT zoom tai nosta/laske, LS siirrä tai selaa palikoita & ryhmiä, D-Pad osa & väri, A lisää, B poista valinta/kumoa, X poista/tee uudelleen, Y käännä (+suunta: 4-suuntakääntö) tai valitse viimeisin, View monista/kumoa, L3 askel, LB/RB välilehdet, Start ohje"
+
+        En ->
+            "Controller (Xbox): RS orbit, R3 fit/lock, LT/RT zoom or raise/lower, LS nudge or cycle bricks & categories, D-Pad part & colour, A add, B deselect/undo, X delete/redo, Y turn (+dir: 4-way turn/tip) or reselect, View duplicate/undo, L3 step, LB/RB tabs, Start help"
+
+
+{-| Builder help modal button to leave the editor without saving.
+-}
+leaveWithoutSaving : Language -> String
+leaveWithoutSaving lang =
+    case lang of
+        Fi ->
+            "Poistu tallentamatta"
+
+        En ->
+            "Leave without saving"
+
+
+{-| Builder action label for saving and returning to the garage.
+-}
+toTheGarageLabel : Language -> String
+toTheGarageLabel lang =
+    case lang of
+        Fi ->
+            "Talliin"
+
+        En ->
+            "To the garage"
+
+
+{-| Vertical heading for the main menu game settings card.
+-}
+configHeading : Language -> String
+configHeading lang =
+    case lang of
+        Fi ->
+            "Asetukset"
+
+        En ->
+            "Settings"
+
+
+{-| Vertical heading for the main menu racers / crew card.
+-}
+racersHeading : Language -> String
+racersHeading lang =
+    case lang of
+        Fi ->
+            "Kilpailijat"
+
+        En ->
+            "Racers"
+
+
+{-| Accessible label for the SVG race-mode preview graphic.
+-}
+crewVisualLabel : Language -> String
+crewVisualLabel lang =
+    case lang of
+        Fi ->
+            "Kilpailutilan esikatselu"
+
+        En ->
+            "Race mode preview"
+
+
+{-| Toggle label for Sturdy / No-Damage car mode when active.
+-}
+noDamageLabel : Language -> String
+noDamageLabel lang =
+    case lang of
+        Fi ->
+            "Kestävä auto (ei vaurioita)"
+
+        En ->
+            "Sturdy car (no damage)"
+
+
+{-| Status label when car damage is enabled.
+-}
+damageOnLabel : Language -> String
+damageOnLabel lang =
+    case lang of
+        Fi ->
+            "Vauriot päällä"
+
+        En ->
+            "Car damage on"
+
+
+{-| Toggle/status label when PB pace ghost comparison is enabled.
+-}
+ghostCarOnLabel : Language -> String
+ghostCarOnLabel lang =
+    case lang of
+        Fi ->
+            "Haamuvertailu päällä"
+
+        En ->
+            "Pace ghost on"
+
+
+{-| Toggle/status label when PB pace ghost comparison is disabled.
+-}
+ghostCarOffLabel : Language -> String
+ghostCarOffLabel lang =
+    case lang of
+        Fi ->
+            "Haamuvertailu pois"
+
+        En ->
+            "Pace ghost off"
+
+
+{-| Status label when sound effects are enabled.
+-}
+audioOnLabel : Language -> String
+audioOnLabel lang =
+    case lang of
+        Fi ->
+            "Äänet päällä"
+
+        En ->
+            "Sound on"
+
+
+{-| Status label when sound effects are muted.
+-}
+audioOffLabel : Language -> String
+audioOffLabel lang =
+    case lang of
+        Fi ->
+            "Äänet pois"
+
+        En ->
+            "Sound muted"
+
+
+{-| Tooltip / aria-label for the header language toggle button.
+-}
+languageSwitchLabel : Language -> String
+languageSwitchLabel lang =
+    case lang of
+        Fi ->
+            "Vaihda kieleksi englanti (EN)"
+
+        En ->
+            "Switch language to Finnish (FI)"
+
+
+{-| Title of the main menu help modal.
+-}
+garageHelpTitle : Language -> String
+garageHelpTitle lang =
+    case lang of
+        Fi ->
+            "Pienajot — Ohje"
+
+        En ->
+            "Brick Racers — Help"
+
+
+{-| Garage help row explaining car building and 2P car slots.
+-}
+garageHelpCars : Language -> String
+garageHelpCars lang =
+    case lang of
+        Fi ->
+            "Rakenna oma mäkiauto palikoista tai valitse valmis alusta. Kaksinpelissä P1 ja P2 voivat muokata omia autojaan."
+
+        En ->
+            "Build your own soapbox car from bricks or pick a starter base. In 2-player mode, P1 and P2 can each edit their own car."
+
+
+{-| Garage help row explaining track axes, steepness, preview and seed code.
+-}
+garageHelpTrack : Language -> String
+garageHelpTrack lang =
+    case lang of
+        Fi ->
+            "Valitse radan maasto, vuodenaika, sää ja jyrkkyys tai arvo uusi rata. Radan koodia voi muokata ja kopioida."
+
+        En ->
+            "Pick the track biome, season, weather and steepness, or roll a new random seed. Click the track code to edit or copy it."
+
+
+{-| Garage help row explaining solo, 2-gamepad split-screen and online rooms.
+-}
+garageHelpMultiplayer : Language -> String
+garageHelpMultiplayer lang =
+    case lang of
+        Fi ->
+            "Valitse 1P, 2P jaettu ruutu tai 2–8P verkkohuone. Toisen peliohjaimen kytkeminen käynnistää jaetun ruudun automaattisesti!"
+
+        En ->
+            "Pick 1P, 2P split screen, or a 2–8P online room. Connecting a second gamepad automatically enables split screen!"
+
+
+{-| Garage help row summarizing Xbox controller bindings for menu and race.
+-}
+garageHelpControls : Language -> String
+garageHelpControls lang =
+    case lang of
+        Fi ->
+            "Peliohjain (Xbox): D-Pad/LS valikko, A valitse, X muokkaa autoa, Y arvo rata, LB/RB P1/P2, Start ohje. Kisassa: LS ohjaa, RT/A kyyristy, LT/X jarru, B/LB/RB käsijarru, Y palaa tarkistuspisteelle."
+
+        En ->
+            "Controller (Xbox): D-Pad/LS navigate, A select, X edit car, Y random track, LB/RB P1/P2, Start help. In race: LS steer, RT/A aero tuck, LT/X brake, B/LB/RB handbrake, Y respawn."

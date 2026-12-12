@@ -1,4 +1,4 @@
-module Main exposing (Flags, Model, Msg, main)
+module Main exposing (Flags, Model, Msg(..), Page(..), init, main, update)
 
 {-| Top-level Elm Architecture entry point for Brick Racer (`brick-racer`).
 
@@ -44,6 +44,7 @@ import Racer.Analyze as Analyze exposing (CarMeshBundle)
 import Racer.Audio as Audio
 import Racer.Camera as RacerCamera
 import Racer.Course as Course
+import Racer.CoursePreview as CoursePreview exposing (CoursePreview)
 import Racer.Editor as Editor
 import Racer.GamepadControl as GamepadControl
 import Racer.HUD as HUD exposing (HudAlert)
@@ -282,10 +283,14 @@ type alias Model =
     , gamepad1 : Gamepad.Pad
     , gamepad2 : Gamepad.Pad
     , isFullscreen : Bool
+    , noDamage : Bool
+    , showGhost : Bool
+    , garageHelpOpen : Bool
+    , coursePreview : CoursePreview
     , garageFocus : Garage.GarageFocus
     , shareCopiedNotice : Bool
     , raceMode : RaceMode
-    , playerModeTab : Garage.PlayerModeTab
+    , playMode : Garage.PlayMode
     , roomCodeInput : String
     , multiplayer : Maybe RoomState
     , baseUrl : String
@@ -299,7 +304,7 @@ type alias Model =
       awaitingLastBuild : Bool
     , activeSlot : Garage.PlayerSlot
     , playerOneCar : Maybe GarageState
-    , playerTwoCar : PlayerTwoCar
+    , playerTwoCar : Maybe PlayerTwoCar
     , page : Page
     , safeMode : Bool
     }
@@ -346,9 +351,12 @@ type Msg
     | ToggleLanguage
     | ToggleFullscreen
     | FullscreenChanged Bool
+    | ToggleNoDamage
+    | ToggleShowGhost
+    | ToggleGarageHelp
     | ToggleAudioMute
     | ToggleRaceMode
-    | SetPlayerModeTab Garage.PlayerModeTab
+    | SetPlayMode Garage.PlayMode
     | SetRaceMode RaceMode
     | SelectPlayerSlot Garage.PlayerSlot
     | LeaveMultiplayerRoom
@@ -399,6 +407,7 @@ type Msg
     | RestartRace
     | ShowLeaderboardPage ResultsState
     | RespawnCheckpoint
+    | RespawnCheckpointP2
     | TiltStatusChanged { available : Bool, enabled : Bool }
     | TiltSteerChanged Float
     | TiltOrientation { available : Bool, gamma : Float, beta : Float }
@@ -511,19 +520,6 @@ init flags =
         initPreset =
             defaultPreset
 
-        initP2Preset =
-            initPreset
-
-        initP2Garage =
-            initGarageState initP2Preset lang
-
-        p2Car =
-            { title = initP2Garage.title
-            , document = initP2Garage.document
-            , vehicle = initP2Garage.vehicle
-            , meshes = initP2Garage.meshes
-            }
-
         ( baseModel, propsCmd ) =
             refreshProps
                 { resolverConfig = resolverCfg
@@ -574,10 +570,14 @@ init flags =
                 , gamepad1 = Gamepad.init
                 , gamepad2 = Gamepad.init
                 , isFullscreen = False
+                , noDamage = False
+                , showGhost = True
+                , garageHelpOpen = False
+                , coursePreview = previewForMap initMap
                 , garageFocus = Garage.FocusRace
                 , shareCopiedNotice = False
                 , raceMode = SinglePlayer
-                , playerModeTab = Garage.HotSeatTab
+                , playMode = Garage.SoloPlay
                 , roomCodeInput = ""
                 , multiplayer = Nothing
                 , baseUrl = flags.baseUrl
@@ -589,7 +589,7 @@ init flags =
                 , awaitingLastBuild = LastBuild.awaits { hash = flags.initialHash, hasBytes = bytesCandidate /= Nothing }
                 , activeSlot = Garage.SlotPlayer1
                 , playerOneCar = Nothing
-                , playerTwoCar = p2Car
+                , playerTwoCar = Nothing
                 , page = SetupPage (initGarageState initPreset lang)
                 , safeMode = False
                 }
@@ -626,7 +626,7 @@ init flags =
                 Ingest.encodeRaceHash initMap doc
 
             ( nextModel, enterCmd ) =
-                loadDocumentIntoGarage title doc Nothing False { baseModel | selectedPresetId = Just initPreset.id, roomCodeInput = code, playerModeTab = Garage.NetworkTab }
+                loadDocumentIntoGarage title doc Nothing False { baseModel | selectedPresetId = Just initPreset.id, roomCodeInput = code, playMode = Garage.OnlineTwoPlayer }
         in
         ( nextModel
         , Cmd.batch
@@ -781,6 +781,9 @@ pausedWhileLost msg =
         RespawnCheckpoint ->
             True
 
+        RespawnCheckpointP2 ->
+            True
+
         RestartRace ->
             True
 
@@ -908,6 +911,15 @@ updateRace msg model =
         FullscreenChanged fs ->
             ( { model | isFullscreen = fs }, Cmd.none )
 
+        ToggleNoDamage ->
+            ( { model | noDamage = not model.noDamage }, Cmd.none )
+
+        ToggleShowGhost ->
+            ( { model | showGhost = not model.showGhost }, Cmd.none )
+
+        ToggleGarageHelp ->
+            ( { model | garageHelpOpen = not model.garageHelpOpen }, Cmd.none )
+
         ToggleAudioMute ->
             let
                 nextMuted =
@@ -925,21 +937,45 @@ updateRace msg model =
 
         ToggleRaceMode ->
             let
-                nextMode =
-                    case model.raceMode of
-                        SinglePlayer ->
+                nextPlayMode =
+                    if model.playMode == Garage.HotSeatTwoPlayer then
+                        Garage.SoloPlay
+
+                    else
+                        Garage.HotSeatTwoPlayer
+            in
+            update (SetPlayMode nextPlayMode) model
+
+        SetPlayMode playMode ->
+            let
+                nextRaceMode =
+                    case playMode of
+                        Garage.HotSeatTwoPlayer ->
                             SplitScreenTwoPlayer
 
-                        SplitScreenTwoPlayer ->
+                        _ ->
                             SinglePlayer
-            in
-            ( { model | raceMode = nextMode }, Cmd.none )
 
-        SetPlayerModeTab tab ->
-            ( { model | playerModeTab = tab }, Cmd.none )
+                baseModel =
+                    { model | playMode = playMode, raceMode = nextRaceMode }
+            in
+            if nextRaceMode == SinglePlayer && model.activeSlot == Garage.SlotPlayer2 then
+                update (SelectPlayerSlot Garage.SlotPlayer1) baseModel
+
+            else
+                ( baseModel, Cmd.none )
 
         SetRaceMode mode ->
-            ( { model | raceMode = mode }, Cmd.none )
+            let
+                nextPlayMode =
+                    case mode of
+                        SinglePlayer ->
+                            Garage.SoloPlay
+
+                        SplitScreenTwoPlayer ->
+                            Garage.HotSeatTwoPlayer
+            in
+            update (SetPlayMode nextPlayMode) model
 
         SelectPlayerSlot slot ->
             if slot == model.activeSlot then
@@ -951,7 +987,7 @@ updateRace msg model =
                         if slot == Garage.SlotPlayer2 then
                             let
                                 p2 =
-                                    model.playerTwoCar
+                                    effectivePlayerTwoCar model currentGarage
 
                                 nextGarage =
                                     { document = p2.document
@@ -973,11 +1009,15 @@ updateRace msg model =
                         else
                             let
                                 nextP2 =
-                                    { title = currentGarage.title
-                                    , document = currentGarage.document
-                                    , vehicle = currentGarage.vehicle
-                                    , meshes = currentGarage.meshes
-                                    }
+                                    model.playerTwoCar
+                                        |> Maybe.map
+                                            (\_ ->
+                                                { title = currentGarage.title
+                                                , document = currentGarage.document
+                                                , vehicle = currentGarage.vehicle
+                                                , meshes = currentGarage.meshes
+                                                }
+                                            )
 
                                 p1 =
                                     model.playerOneCar
@@ -1024,8 +1064,16 @@ updateRace msg model =
 
                         Nothing ->
                             ""
+
+                nextPlayMode =
+                    case mode of
+                        Multiplayer.TwoPlayers ->
+                            Garage.OnlineTwoPlayer
+
+                        Multiplayer.GridSession ->
+                            Garage.OnlineGridSession
             in
-            ( { model | playerModeTab = Garage.NetworkTab }
+            ( { model | playMode = nextPlayMode, raceMode = SinglePlayer }
             , GamePorts.createMultiplayerRoom
                 { roomId = ""
                 , courseId = Map.toCode model.map
@@ -1048,7 +1096,7 @@ updateRace msg model =
                         Nothing ->
                             ""
             in
-            ( { model | playerModeTab = Garage.NetworkTab }
+            ( { model | playMode = Garage.OnlineTwoPlayer, raceMode = SinglePlayer }
             , GamePorts.joinMultiplayerRoom
                 { roomId = Multiplayer.roomCodeFrom code
                 , name = "Racer"
@@ -1142,7 +1190,7 @@ updateRace msg model =
                                 )
 
                             else
-                                ( { joinedModel | multiplayer = Just room, playerModeTab = Garage.NetworkTab }
+                                ( { joinedModel | multiplayer = Just room, playMode = Garage.OnlineTwoPlayer, raceMode = SinglePlayer }
                                 , Cmd.batch
                                     [ shareCmd
                                     , hashCmd
@@ -1315,7 +1363,7 @@ updateRace msg model =
                                 Nothing ->
                                     ""
                     in
-                    ( { model | playerModeTab = Garage.NetworkTab, roomCodeInput = code }
+                    ( { model | playMode = Garage.OnlineTwoPlayer, raceMode = SinglePlayer, roomCodeInput = code }
                     , GamePorts.joinMultiplayerRoom
                         { roomId = code
                         , name = "Racer"
@@ -1635,7 +1683,7 @@ updateRace msg model =
                                         Nothing ->
                                             ""
                             in
-                            ( { model | playerModeTab = Garage.NetworkTab, roomCodeInput = code }
+                            ( { model | playMode = Garage.OnlineTwoPlayer, raceMode = SinglePlayer, roomCodeInput = code }
                             , GamePorts.joinMultiplayerRoom
                                 { roomId = code
                                 , name = "Racer"
@@ -1660,7 +1708,13 @@ updateRace msg model =
         GarageToRace ->
             case model.page of
                 SetupPage garage ->
-                    if garage.vehicle.isDrivable then
+                    if model.multiplayer == Nothing && model.playMode == Garage.OnlineTwoPlayer then
+                        update (StartHostMultiplayer Multiplayer.TwoPlayers) model
+
+                    else if model.multiplayer == Nothing && model.playMode == Garage.OnlineGridSession then
+                        update (StartHostMultiplayer Multiplayer.GridSession) model
+
+                    else if garage.vehicle.isDrivable then
                         if model.raceMode == SplitScreenTwoPlayer && model.activeSlot == Garage.SlotPlayer2 then
                             let
                                 p1 =
@@ -1670,11 +1724,15 @@ updateRace msg model =
                                 updatedModel =
                                     { model
                                         | playerTwoCar =
-                                            { title = garage.title
-                                            , document = garage.document
-                                            , vehicle = garage.vehicle
-                                            , meshes = garage.meshes
-                                            }
+                                            model.playerTwoCar
+                                                |> Maybe.map
+                                                    (\_ ->
+                                                        { title = garage.title
+                                                        , document = garage.document
+                                                        , vehicle = garage.vehicle
+                                                        , meshes = garage.meshes
+                                                        }
+                                                    )
                                     }
                             in
                             startRaceFromDoc p1.title p1.document p1.vehicle p1.meshes updatedModel
@@ -1755,6 +1813,37 @@ updateRace msg model =
                             { model | page = RacePage nextRace }
                     in
                     ( nextModel, raceAudioCmd nextModel )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        RespawnCheckpointP2 ->
+            case model.page of
+                RacePage race ->
+                    case race.player2 of
+                        Just p2 ->
+                            let
+                                respawned =
+                                    Physics.respawnAtCheckpoint p2.physics
+
+                                nextCam =
+                                    RacerCamera.initRaceCamera model.viewportHeight respawned p2.vehicle
+
+                                nextP2 =
+                                    { p2
+                                        | physics = respawned
+                                        , accumulator = 0.0
+                                        , subPhase = ActiveDriving
+                                        , camera = nextCam
+                                    }
+
+                                nextModel =
+                                    { model | page = RacePage { race | player2 = Just nextP2 } }
+                            in
+                            ( nextModel, raceAudioCmd nextModel )
+
+                        Nothing ->
+                            ( model, Cmd.none )
 
                 _ ->
                     ( model, Cmd.none )
@@ -1971,33 +2060,44 @@ handleGamepadUpdate raw model =
         in
         case m1.page of
             SetupPage _ ->
-                if m1.editingSeed then
+                if m1.garageHelpOpen then
+                    if edges.b || edges.back || edges.start then
+                        update ToggleGarageHelp m1
+
+                    else
+                        ( m1, Cmd.none )
+
+                else if m1.editingSeed then
                     ( m1, Cmd.none )
 
                 else
                     let
                         focusOrder =
                             [ Garage.FocusBuild, Garage.FocusRace ]
-                                ++ (if m1.raceMode == SplitScreenTwoPlayer then
+                                ++ (if m1.playMode == Garage.HotSeatTwoPlayer then
                                         [ Garage.FocusSlotP1, Garage.FocusSlotP2 ]
 
                                     else
                                         []
                                    )
-                                ++ [ Garage.FocusRandomSeed, Garage.FocusBiome, Garage.FocusSeason, Garage.FocusWeather ]
-                                ++ (if m1.multiplayer == Nothing && m1.playerModeTab == Garage.HotSeatTab then
-                                        [ Garage.FocusMode1P, Garage.FocusMode2P ]
+                                ++ [ Garage.FocusRandomSeed, Garage.FocusBiome, Garage.FocusSeason, Garage.FocusWeather, Garage.FocusSteepness ]
+                                ++ (if m1.multiplayer == Nothing then
+                                        [ Garage.FocusMode1P
+                                        , Garage.FocusMode2P
+                                        , Garage.FocusModeOnline2P
+                                        , Garage.FocusModeOnline8P
+                                        ]
 
                                     else
                                         []
                                    )
-                                ++ (if Gamepad.isConnected nextPad then
-                                        [ Garage.FocusFullscreen ]
-
-                                    else
-                                        []
-                                   )
-                                ++ [ Garage.FocusAudio ]
+                                ++ [ Garage.FocusNoDamage
+                                   , Garage.FocusShowGhost
+                                   , Garage.FocusAudio
+                                   , Garage.FocusFullscreen
+                                   , Garage.FocusLanguage
+                                   , Garage.FocusHelp
+                                   ]
 
                         moveFocus dir =
                             let
@@ -2044,11 +2144,26 @@ handleGamepadUpdate raw model =
                                 Garage.FocusWeather ->
                                     update (PickWeather (Exactly (nextCycle (Map.allowedWeathers m1.map.biome m1.map.season) m1.map.weather))) m1
 
+                                Garage.FocusSteepness ->
+                                    update ToggleSteepness m1
+
                                 Garage.FocusMode1P ->
-                                    update (SetRaceMode SinglePlayer) m1
+                                    update (SetPlayMode Garage.SoloPlay) m1
 
                                 Garage.FocusMode2P ->
-                                    update (SetRaceMode SplitScreenTwoPlayer) m1
+                                    update (SetPlayMode Garage.HotSeatTwoPlayer) m1
+
+                                Garage.FocusModeOnline2P ->
+                                    update (SetPlayMode Garage.OnlineTwoPlayer) m1
+
+                                Garage.FocusModeOnline8P ->
+                                    update (SetPlayMode Garage.OnlineGridSession) m1
+
+                                Garage.FocusNoDamage ->
+                                    update ToggleNoDamage m1
+
+                                Garage.FocusShowGhost ->
+                                    update ToggleShowGhost m1
 
                                 Garage.FocusSlotP1 ->
                                     update (SelectPlayerSlot Garage.SlotPlayer1) m1
@@ -2061,13 +2176,15 @@ handleGamepadUpdate raw model =
 
                                 Garage.FocusAudio ->
                                     update ToggleAudioMute m1
+
+                                Garage.FocusLanguage ->
+                                    update ToggleLanguage m1
+
+                                Garage.FocusHelp ->
+                                    update ToggleGarageHelp m1
                     in
                     if edges.start then
-                        if m1.multiplayer /= Nothing then
-                            update StartMultiplayerCountdown m1
-
-                        else
-                            update GarageToRace m1
+                        update ToggleGarageHelp m1
 
                     else if edges.x then
                         update OpenBuilder m1
@@ -2079,18 +2196,18 @@ handleGamepadUpdate raw model =
                         update ToggleAudioMute m1
 
                     else if edges.lb then
-                        if m1.raceMode == SplitScreenTwoPlayer then
+                        if m1.playMode == Garage.HotSeatTwoPlayer then
                             update (SelectPlayerSlot Garage.SlotPlayer1) m1
 
                         else
-                            update (SetRaceMode SinglePlayer) m1
+                            update (SetPlayMode Garage.SoloPlay) m1
 
                     else if edges.rb then
-                        if m1.raceMode == SplitScreenTwoPlayer then
+                        if m1.playMode == Garage.HotSeatTwoPlayer then
                             update (SelectPlayerSlot Garage.SlotPlayer2) m1
 
                         else
-                            update (SetRaceMode SplitScreenTwoPlayer) m1
+                            update (SetPlayMode Garage.HotSeatTwoPlayer) m1
 
                     else if edges.b then
                         if m1.multiplayer /= Nothing then
@@ -2159,19 +2276,136 @@ handleGamepadUpdate raw model =
             BuildPage build ->
                 let
                     syncedBuild =
-                        Build.setXboxConnected xbox1 build
+                        Build.setXboxConnected (xbox1 || Gamepad.isConnected m1.gamepad2) build
 
                     ( nextBuild, buildCmd, outcome ) =
-                        Build.handleGamepad raw edges syncedBuild
+                        Build.handleGamepad (Gamepad.state nextPad) edges syncedBuild
                 in
                 buildOutcome syncedBuild nextBuild buildCmd outcome { m1 | buildHistory = Build.history nextBuild }
 
     else if raw.slot == 1 then
         let
-            ( nextPad, _ ) =
+            wasConnected2 =
+                Gamepad.isConnected model.gamepad2
+
+            ( nextPad, edges2 ) =
                 Gamepad.update raw model.gamepad2
+
+            nowConnected2 =
+                Gamepad.isConnected nextPad
+
+            autoSplit =
+                not wasConnected2
+                    && nowConnected2
+                    && model.multiplayer
+                    == Nothing
+                    && model.playMode
+                    == Garage.SoloPlay
+                    && (case model.page of
+                            SetupPage _ ->
+                                True
+
+                            _ ->
+                                False
+                       )
+
+            m2 =
+                if autoSplit then
+                    { model
+                        | gamepad2 = nextPad
+                        , playMode = Garage.HotSeatTwoPlayer
+                        , raceMode = SplitScreenTwoPlayer
+                    }
+
+                else
+                    { model | gamepad2 = nextPad }
         in
-        ( { model | gamepad2 = nextPad }, Cmd.none )
+        case m2.page of
+            SetupPage _ ->
+                if m2.garageHelpOpen then
+                    if edges2.b || edges2.back || edges2.start then
+                        update ToggleGarageHelp m2
+
+                    else
+                        ( m2, Cmd.none )
+
+                else if m2.editingSeed then
+                    ( m2, Cmd.none )
+
+                else if edges2.lb then
+                    if m2.playMode == Garage.HotSeatTwoPlayer then
+                        update (SelectPlayerSlot Garage.SlotPlayer1) m2
+
+                    else
+                        ( m2, Cmd.none )
+
+                else if edges2.rb then
+                    if m2.playMode == Garage.HotSeatTwoPlayer then
+                        update (SelectPlayerSlot Garage.SlotPlayer2) m2
+
+                    else if m2.multiplayer == Nothing then
+                        update (SetPlayMode Garage.HotSeatTwoPlayer) m2
+
+                    else
+                        ( m2, Cmd.none )
+
+                else if edges2.x then
+                    let
+                        ( mHotSeat, cmd1 ) =
+                            if m2.multiplayer == Nothing && m2.playMode == Garage.SoloPlay then
+                                update (SetPlayMode Garage.HotSeatTwoPlayer) m2
+
+                            else
+                                ( m2, Cmd.none )
+
+                        ( mP2Slot, cmd2 ) =
+                            if mHotSeat.playMode == Garage.HotSeatTwoPlayer then
+                                update (SelectPlayerSlot Garage.SlotPlayer2) mHotSeat
+
+                            else
+                                ( mHotSeat, Cmd.none )
+
+                        ( mBuilt, cmd3 ) =
+                            update OpenBuilder mP2Slot
+                    in
+                    ( mBuilt, Cmd.batch [ cmd1, cmd2, cmd3 ] )
+
+                else if not autoSplit && (edges2.a || edges2.start) then
+                    if m2.playMode == Garage.HotSeatTwoPlayer then
+                        update GarageToRace m2
+
+                    else if m2.multiplayer == Nothing && m2.playMode == Garage.SoloPlay then
+                        update (SetPlayMode Garage.HotSeatTwoPlayer) m2
+
+                    else
+                        ( m2, Cmd.none )
+
+                else
+                    ( m2, Cmd.none )
+
+            BuildPage build ->
+                if m2.activeSlot == Garage.SlotPlayer2 then
+                    let
+                        syncedBuild =
+                            Build.setXboxConnected (Gamepad.isConnected m2.gamepad1 || nowConnected2) build
+
+                        ( nextBuild, buildCmd, outcome ) =
+                            Build.handleGamepad (Gamepad.state nextPad) edges2 syncedBuild
+                    in
+                    buildOutcome syncedBuild nextBuild buildCmd outcome { m2 | buildHistory = Build.history nextBuild }
+
+                else
+                    ( m2, Cmd.none )
+
+            RacePage race ->
+                if edges2.y && race.player2 /= Nothing && not race.graphics.lost then
+                    update RespawnCheckpointP2 m2
+
+                else
+                    ( m2, Cmd.none )
+
+            _ ->
+                ( m2, Cmd.none )
 
     else
         ( model, Cmd.none )
@@ -2215,15 +2449,22 @@ stepFrame deltaMs model =
 
         BuildPage build ->
             let
-                pad =
-                    Gamepad.state model.gamepad1
+                activePad =
+                    if model.activeSlot == Garage.SlotPlayer2 && Gamepad.isConnected model.gamepad2 then
+                        model.gamepad2
 
-                ticked =
+                    else
+                        model.gamepad1
+
+                anyXbox =
+                    Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
+
+                ( ticked, tickCmd ) =
                     build
-                        |> Build.setXboxConnected (Gamepad.isConnected model.gamepad1)
-                        |> Build.tickGamepad dt pad
+                        |> Build.setXboxConnected anyXbox
+                        |> Build.tickGamepad dt (Gamepad.state activePad)
             in
-            ( { model | page = BuildPage ticked }, Cmd.none )
+            ( { model | page = BuildPage ticked }, Cmd.map BuildMsg tickCmd )
 
         RacePage race ->
             let
@@ -2666,7 +2907,12 @@ applyRoomEvents model room race =
                                         | physics =
                                             { phys
                                                 | velocity = Vec3.add phys.velocity bump.impulse
-                                                , integrity = max 0.0 (phys.integrity - bump.damage)
+                                                , integrity =
+                                                    if model.noDamage then
+                                                        Physics.maxHealth
+
+                                                    else
+                                                        max 0.0 (phys.integrity - bump.damage)
                                             }
                                         , roomHitCooldown = roomHitCooldownSeconds
                                     }
@@ -2915,8 +3161,22 @@ stepRaceFrame dt race model =
                 input =
                     sampleP1Input model
 
-                ( nextAccum, nextPhysics, events ) =
+                ( nextAccum, rawNextPhysics, rawEvents ) =
                     Physics.stepFrame dt race.accumulator race.track race.vehicle input race.physics
+
+                nextPhysics =
+                    if model.noDamage then
+                        { rawNextPhysics | integrity = Physics.maxHealth }
+
+                    else
+                        rawNextPhysics
+
+                events =
+                    if model.noDamage then
+                        List.filter (\ev -> ev /= Crashed StructuralCollapse) rawEvents
+
+                    else
+                        rawEvents
 
                 nextElapsed =
                     race.elapsedTime + dt
@@ -2995,8 +3255,22 @@ stepRaceFrame dt race model =
                                         p2Input =
                                             sampleP2Input model
 
-                                        ( p2Accum, p2NextPhys, p2Events ) =
+                                        ( p2Accum, rawP2Phys, rawP2Events ) =
                                             Physics.stepFrame dt p2.accumulator race.track p2.vehicle p2Input p2.physics
+
+                                        p2NextPhys =
+                                            if model.noDamage then
+                                                { rawP2Phys | integrity = Physics.maxHealth }
+
+                                            else
+                                                rawP2Phys
+
+                                        p2Events =
+                                            if model.noDamage then
+                                                List.filter (\ev -> ev /= Crashed StructuralCollapse) rawP2Events
+
+                                            else
+                                                rawP2Events
 
                                         p2SpeedKmh =
                                             Vec3.length p2NextPhys.velocity * 3.6
@@ -3049,9 +3323,31 @@ stepRaceFrame dt race model =
                                 let
                                     res =
                                         resolveCarsCollision nextPhysics p2Active.physics
+
+                                    p1After =
+                                        if model.noDamage then
+                                            let
+                                                p1Res =
+                                                    res.p1
+                                            in
+                                            { p1Res | integrity = Physics.maxHealth }
+
+                                        else
+                                            res.p1
+
+                                    p2After =
+                                        if model.noDamage then
+                                            let
+                                                p2Res =
+                                                    res.p2
+                                            in
+                                            { p2Res | integrity = Physics.maxHealth }
+
+                                        else
+                                            res.p2
                                 in
-                                { p1 = res.p1
-                                , p2 = Just { p2Active | physics = res.p2 }
+                                { p1 = p1After
+                                , p2 = Just { p2Active | physics = p2After }
                                 , impactSpeed = res.impactSpeed
                                 , collided = res.collided
                                 }
@@ -3320,14 +3616,24 @@ processPhysicsEvents events extraCmds race model =
 
                             alert =
                                 { title = RI18n.checkpointBanner model.language (index + 1)
-                                , subtitle = Just (Leaderboard.formatRaceTime splitT ++ " (" ++ Leaderboard.formatSplitDelta delta ++ ")")
-                                , positive = delta <= 0.0
+                                , subtitle =
+                                    if model.showGhost then
+                                        Just (Leaderboard.formatRaceTime splitT ++ " (" ++ Leaderboard.formatSplitDelta delta ++ ")")
+
+                                    else
+                                        Just (Leaderboard.formatRaceTime splitT)
+                                , positive = not model.showGhost || delta <= 0.0
                                 , timer = 2.0
                                 }
                         in
                         ( { rAcc
                             | splitTimes = rAcc.splitTimes ++ [ splitT ]
-                            , splitDelta = Just delta
+                            , splitDelta =
+                                if model.showGhost then
+                                    Just delta
+
+                                else
+                                    Nothing
                             , splitFlash = Just { time = splitT, timer = 3.0 }
                             , hudAlert = Just alert
                           }
@@ -3404,6 +3710,35 @@ exactSelection map =
     }
 
 
+{-| Build the lightweight SVG plan preview for a resolved map.
+-}
+previewForMap : MapParams -> CoursePreview
+previewForMap map =
+    CoursePreview.fromTrack (Track.generate (Track.trackConfigFor map))
+
+
+{-| Player 2's effective car: their customized car if they have edited one,
+otherwise mirroring Player 1's current car (matching Brick Sails).
+-}
+effectivePlayerTwoCar : Model -> GarageState -> PlayerTwoCar
+effectivePlayerTwoCar model fallbackGarage =
+    case model.playerTwoCar of
+        Just p2 ->
+            p2
+
+        Nothing ->
+            let
+                p1 =
+                    model.playerOneCar
+                        |> Maybe.withDefault fallbackGarage
+            in
+            { title = p1.title
+            , document = p1.document
+            , vehicle = p1.vehicle
+            , meshes = p1.meshes
+            }
+
+
 {-| Set the picker selection and the map it resolves to.
 -}
 withSelection : Selection -> Model -> Model
@@ -3411,10 +3746,18 @@ withSelection selection model =
     let
         resolved =
             Map.resolve selection
+
+        nextPreview =
+            if resolved == model.map then
+                model.coursePreview
+
+            else
+                previewForMap resolved
     in
     { model
         | selection = selection
         , map = resolved
+        , coursePreview = nextPreview
         , seedText = Map.toCode resolved
         , shareCopiedNotice = False
     }
@@ -3566,6 +3909,12 @@ startRaceFromDoc title doc vehicle meshes model =
                 let
                     p2Car =
                         model.playerTwoCar
+                            |> Maybe.withDefault
+                                { title = title
+                                , document = doc
+                                , vehicle = vehicle
+                                , meshes = meshes
+                                }
 
                     p2Physics =
                         Physics.initPhysicsWithOffset 1.8 cachedTrack.track p2Car.vehicle
@@ -4688,7 +5037,7 @@ subscriptions model =
                     Browser.Events.onAnimationFrameDelta AnimationFrame
 
                 BuildPage _ ->
-                    if Gamepad.isConnected model.gamepad1 then
+                    if Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2 then
                         Browser.Events.onAnimationFrameDelta AnimationFrame
 
                     else
@@ -4779,6 +5128,7 @@ view model =
                 , partsTotal = stats.total
                 , selection = model.selection
                 , map = model.map
+                , coursePreview = model.coursePreview
                 , seedText = model.seedText
                 , editingSeed = model.editingSeed
                 , menuPanel = model.menuPanel
@@ -4786,18 +5136,20 @@ view model =
                 , leaderboard = model.leaderboard
                 , viewportWidth = model.viewportWidth
                 , viewportHeight = model.viewportHeight
-                , raceMode = model.raceMode
+                , playMode = model.playMode
+                , noDamage = model.noDamage
+                , showGhost = model.showGhost
                 , audioMuted = model.audioMuted
                 , roomCode = model.roomCodeInput
-                , playerModeTab = model.playerModeTab
                 , multiplayer = model.multiplayer
                 , shareCopiedNotice = model.shareCopiedNotice
                 , baseUrl = model.baseUrl
                 , activeSlot = model.activeSlot
                 , playerOneTitle = model.playerOneCar |> Maybe.map .title |> Maybe.withDefault garage.title
-                , playerTwoTitle = model.playerTwoCar.title
+                , playerTwoTitle = (effectivePlayerTwoCar model garage).title
                 , isFullscreen = model.isFullscreen
-                , xboxConnected = Gamepad.isConnected model.gamepad1
+                , helpOpen = model.garageHelpOpen
+                , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
                 , xboxFocus = Just model.garageFocus
                 }
                 { onOpenBuilder = OpenBuilder
@@ -4814,12 +5166,14 @@ view model =
                 , onSetMenuPanel = SetMenuPanel
                 , onRandomSeed = RandomSeed
                 , onUsePreviousMap = UsePreviousMap
-                , onSetPlayerModeTab = SetPlayerModeTab
-                , onSetRaceMode = SetRaceMode
+                , onSetPlayMode = SetPlayMode
                 , onSelectPlayerSlot = SelectPlayerSlot
+                , onToggleNoDamage = ToggleNoDamage
+                , onToggleShowGhost = ToggleShowGhost
                 , onToggleFullscreen = ToggleFullscreen
                 , onToggleAudio = ToggleAudioMute
-                , onStartHostMultiplayer = StartHostMultiplayer
+                , onToggleLanguage = ToggleLanguage
+                , onToggleHelp = ToggleGarageHelp
                 , onJoinMultiplayer = JoinMultiplayer
                 , onRoomCodeChanged = RoomCodeChanged
                 , onOpenQrScanner = OpenQrScanner
@@ -4973,7 +5327,7 @@ view model =
                         ]
 
         BuildPage build ->
-            Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad1) build))
+            Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2) build))
 
         FinishLeaderboardPage res ->
             Results.view
@@ -5056,11 +5410,12 @@ buildOutcome build nextBuild buildCmd outcome model =
                     updatedModel =
                         { model
                             | playerTwoCar =
-                                { title = title
-                                , document = doc
-                                , vehicle = analyzed.spec
-                                , meshes = analyzed.meshes
-                                }
+                                Just
+                                    { title = title
+                                    , document = doc
+                                    , vehicle = analyzed.spec
+                                    , meshes = analyzed.meshes
+                                    }
                             , savedGarage = Nothing
                         }
                 in
@@ -5130,7 +5485,7 @@ openBuilder maybeBase doc model =
                 }
                 maybeBase
                 doc
-                |> Tuple.mapFirst (Build.setPartCacheAndIndex model.partCache model.partIndex >> Build.setHistory model.buildHistory >> Build.setShareBase model.baseUrl >> Build.setXboxConnected (Gamepad.isConnected model.gamepad1))
+                |> Tuple.mapFirst (Build.setPartCacheAndIndex model.partCache model.partIndex >> Build.setHistory model.buildHistory >> Build.setShareBase model.baseUrl >> Build.setXboxConnected (Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2))
 
         hashCmd =
             GamePorts.setUrlHash (Ingest.encodeGarageHash model.map doc)

@@ -3,7 +3,7 @@ module Pages.Garage exposing
     , GarageFocus(..)
     , GarageViewData
     , MenuPanel(..)
-    , PlayerModeTab(..)
+    , PlayMode(..)
     , PlayerSlot(..)
     , seedInputId
     , view
@@ -27,7 +27,7 @@ import Component.Navbar as Navbar
 import DesignTokens.Colors as Brand
 import FeatherIcons exposing (Icon)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
-import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState, SessionMode(..))
+import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, input, span, text)
 import Html.Attributes as Attr
@@ -36,17 +36,16 @@ import I18n exposing (Language(..))
 import Json.Decode as Decode
 import QRCode
 import Racer.Analyze exposing (CarMeshBundle)
+import Racer.Course as Course
+import Racer.CoursePreview as CoursePreview exposing (CoursePreview)
 import Racer.I18n as RI18n
 import Racer.Leaderboard exposing (Leaderboard)
 import Racer.MenuIcons as MenuIcons
 import Racer.Render as Render
 import Racer.TerrainShader exposing (TerrainVertex)
-import Racer.Types
-    exposing
-        ( RaceMode(..)
-        , VehicleSpec
-        )
+import Racer.Types exposing (VehicleSpec)
 import Render.Camera exposing (Camera)
+import Svg
 import Svg.Attributes as SvgAttr
 import Tailwind as Tw
 import Tailwind.Breakpoints as Bp
@@ -54,11 +53,14 @@ import Tailwind.Theme as Th
 import WebGL
 
 
-{-| Player mode tab choices: local hot seat vs network multiplayer.
+{-| Unified player / multiplayer mode on the setup screen (mirroring Brick
+Sails' `PlayMode`).
 -}
-type PlayerModeTab
-    = HotSeatTab
-    | NetworkTab
+type PlayMode
+    = SoloPlay
+    | HotSeatTwoPlayer
+    | OnlineTwoPlayer
+    | OnlineGridSession
 
 
 {-| Active car preview slot in two-player mode.
@@ -85,12 +87,19 @@ type GarageFocus
     | FocusBiome
     | FocusSeason
     | FocusWeather
+    | FocusSteepness
     | FocusMode1P
     | FocusMode2P
+    | FocusModeOnline2P
+    | FocusModeOnline8P
+    | FocusNoDamage
+    | FocusShowGhost
+    | FocusAudio
+    | FocusFullscreen
     | FocusSlotP1
     | FocusSlotP2
-    | FocusFullscreen
-    | FocusAudio
+    | FocusLanguage
+    | FocusHelp
 
 
 {-| View-model snapshot for rendering the unified setup screen.
@@ -107,6 +116,7 @@ type alias GarageViewData =
     , partsTotal : Int
     , selection : Selection
     , map : MapParams
+    , coursePreview : CoursePreview
     , seedText : String
     , editingSeed : Bool
     , menuPanel : MenuPanel
@@ -114,10 +124,11 @@ type alias GarageViewData =
     , leaderboard : Leaderboard
     , viewportWidth : Int
     , viewportHeight : Int
-    , raceMode : RaceMode
+    , playMode : PlayMode
+    , noDamage : Bool
+    , showGhost : Bool
     , audioMuted : Bool
     , roomCode : String
-    , playerModeTab : PlayerModeTab
     , multiplayer : Maybe RoomState
     , shareCopiedNotice : Bool
     , baseUrl : String
@@ -125,6 +136,7 @@ type alias GarageViewData =
     , playerOneTitle : String
     , playerTwoTitle : String
     , isFullscreen : Bool
+    , helpOpen : Bool
     , xboxConnected : Bool
     , xboxFocus : Maybe GarageFocus
     }
@@ -152,12 +164,14 @@ type alias GarageActions msg =
     , onRandomSeed : msg
     , onUsePreviousMap : msg
     , onSetMenuPanel : MenuPanel -> msg
-    , onSetPlayerModeTab : PlayerModeTab -> msg
-    , onSetRaceMode : RaceMode -> msg
+    , onSetPlayMode : PlayMode -> msg
     , onSelectPlayerSlot : PlayerSlot -> msg
+    , onToggleNoDamage : msg
+    , onToggleShowGhost : msg
     , onToggleFullscreen : msg
     , onToggleAudio : msg
-    , onStartHostMultiplayer : SessionMode -> msg
+    , onToggleLanguage : msg
+    , onToggleHelp : msg
     , onJoinMultiplayer : String -> msg
     , onRoomCodeChanged : String -> msg
     , onOpenQrScanner : msg
@@ -250,22 +264,34 @@ view data actions =
                         , Tw.grid
                         , Tw.grid_cols_1
                         , Bp.md [ Tw.grid_cols_2 ]
+                        , Bp.lg [ Tw.grid_cols_3 ]
                         , Tw.gap Th.s4
                         , Tw.items_stretch
                         ]
                     ]
                     [ viewTrackSection data actions
                     , viewPlayerOptions data actions
+                    , viewConfigSection data actions
                     ]
                 ]
             ]
+        , viewHelpModal data actions
         ]
 
 
-{-| Header using master-builder Navbar with brand and audio toggle.
+{-| Header using master-builder Navbar with brand, language switch and help button.
 -}
 viewHeader : GarageViewData -> GarageActions msg -> Html msg
 viewHeader data actions =
+    let
+        langCode =
+            case data.language of
+                Fi ->
+                    "FI"
+
+                En ->
+                    "EN"
+    in
     div [ Attr.attribute "data-testid" "header-navbar" ]
         [ Navbar.viewAppHeader
             { brand =
@@ -278,59 +304,33 @@ viewHeader data actions =
             , navLabel = "Päävalikko"
             , links = []
             , trailing =
-                [ if data.xboxConnected then
-                    let
-                        fsLabel =
-                            case ( data.language, data.isFullscreen ) of
-                                ( Fi, True ) ->
-                                    "Poistu koko näytöstä"
-
-                                ( Fi, False ) ->
-                                    "Koko näyttö"
-
-                                ( En, True ) ->
-                                    "Exit fullscreen"
-
-                                ( En, False ) ->
-                                    "Fullscreen"
-
-                        fsIcon =
-                            if data.isFullscreen then
-                                FeatherIcons.minimize2
-
-                            else
-                                FeatherIcons.maximize2
-                    in
-                    button
-                        ([ Attr.type_ "button"
-                         , onClick actions.onToggleFullscreen
-                         , Attr.attribute "data-testid" "menu-fullscreen-toggle"
-                         , Attr.attribute "aria-pressed"
-                            (if data.isFullscreen then
-                                "true"
-
-                             else
-                                "false"
-                            )
-                         , Attr.attribute "aria-label" fsLabel
-                         , Attr.title fsLabel
-                         , Tw.classes
-                            [ Tw.p Th.s2
-                            , Tw.rounded_lg
-                            , Tw.text_simple Th.white
-                            , Tw.cursor_pointer
-                            , Bp.hover [ Tw.bg_color (Th.yellow Th.s400), Tw.text_simple Th.black ]
-                            ]
-                         ]
-                            ++ focusBorderStyle (isFocusedTarget data FocusFullscreen)
-                        )
-                        [ fsIcon |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
-
-                  else
-                    text ""
+                [ button
+                    ([ Attr.type_ "button"
+                     , onClick actions.onToggleLanguage
+                     , Attr.attribute "data-testid" "header-language-toggle"
+                     , Attr.attribute "aria-label" (RI18n.languageSwitchLabel data.language)
+                     , Attr.title (RI18n.languageSwitchLabel data.language)
+                     , Tw.classes
+                        [ Tw.px Th.s2_dot_5
+                        , Tw.py Th.s1_dot_5
+                        , Tw.rounded_lg
+                        , Tw.text_xs
+                        , Tw.font_black
+                        , Tw.tracking_wider
+                        , Tw.text_simple Th.white
+                        , Tw.cursor_pointer
+                        , Bp.hover [ Tw.bg_color (Th.yellow Th.s400), Tw.text_simple Th.black ]
+                        ]
+                     ]
+                        ++ focusBorderStyle (isFocusedTarget data FocusLanguage)
+                    )
+                    [ text langCode ]
                 , button
                     ([ Attr.type_ "button"
-                     , onClick actions.onToggleAudio
+                     , onClick actions.onToggleHelp
+                     , Attr.attribute "data-testid" "header-help-button"
+                     , Attr.attribute "aria-label" (RI18n.helpLabel data.language)
+                     , Attr.title (RI18n.helpLabel data.language)
                      , Tw.classes
                         [ Tw.p Th.s2
                         , Tw.rounded_lg
@@ -338,34 +338,12 @@ viewHeader data actions =
                         , Tw.cursor_pointer
                         , Bp.hover [ Tw.bg_color (Th.yellow Th.s400), Tw.text_simple Th.black ]
                         ]
-                     , Attr.attribute "aria-label"
-                        (if data.audioMuted then
-                            RI18n.audioMutedLabel data.language
-
-                         else
-                            RI18n.audioUnmutedLabel data.language
-                        )
-                     , Attr.title
-                        (if data.audioMuted then
-                            RI18n.audioMutedLabel data.language
-
-                         else
-                            RI18n.audioUnmutedLabel data.language
-                        )
                      ]
-                        ++ focusBorderStyle (isFocusedTarget data FocusAudio)
+                        ++ focusBorderStyle (isFocusedTarget data FocusHelp)
                     )
                     [ XboxHints.hintOrIcon data.xboxConnected
-                        BtnView
-                        ((if data.audioMuted then
-                            FeatherIcons.volumeX
-
-                          else
-                            FeatherIcons.volume2
-                         )
-                            |> FeatherIcons.withSize 20
-                            |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
-                        )
+                        BtnStart
+                        (FeatherIcons.helpCircle |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ])
                     ]
                 ]
             , menuToggle = Nothing
@@ -431,7 +409,7 @@ viewPlayerSlotSelector data actions =
                 , span [ Tw.classes [ Tw.truncate ] ] [ text title ]
                 ]
     in
-    if data.raceMode == SplitScreenTwoPlayer then
+    if data.playMode == HotSeatTwoPlayer then
         div [ Attr.attribute "data-testid" "player-slot-selector", Tw.classes [ Tw.flex, Tw.gap Th.s3, Tw.w_full ] ]
             [ slotButton p1Active BtnLB "🏎️ P1:" data.playerOneTitle SlotPlayer1 FocusSlotP1
             , slotButton p2Active BtnRB "🚙 P2:" data.playerTwoTitle SlotPlayer2 FocusSlotP2
@@ -534,7 +512,7 @@ viewActionButtons data actions =
             ([ Attr.type_ "button"
              , onClick actions.onOpenBuilder
              , Attr.title
-                (if data.raceMode == SplitScreenTwoPlayer then
+                (if data.playMode == HotSeatTwoPlayer then
                     if data.activeSlot == SlotPlayer1 then
                         RI18n.openBuilderButton lang ++ " (P1)"
 
@@ -555,7 +533,7 @@ viewActionButtons data actions =
             [ XboxHints.hintOrIcon data.xboxConnected BtnX (iconOf FeatherIcons.tool)
             , span []
                 [ text
-                    (if data.raceMode == SplitScreenTwoPlayer then
+                    (if data.playMode == HotSeatTwoPlayer then
                         if data.activeSlot == SlotPlayer1 then
                             RI18n.openBuilderButton lang ++ " (P1)"
 
@@ -753,7 +731,38 @@ viewTrackSection data actions =
                     , xboxConnected = data.xboxConnected
                     , focused = isFocusedTarget data FocusWeather
                     }
+                , span [ Tw.classes [ Tw.w_px, Tw.h Th.s8, Tw.mx Th.s1 ], Attr.style "background" "rgba(255, 255, 255, 0.15)", Attr.attribute "aria-hidden" "true" ] []
+                , let
+                    slope =
+                        Course.steepness map
+
+                    slopeLabel =
+                        RI18n.steepnessLabel lang slope (Course.gradientPercent map)
+                  in
+                  button
+                    ([ Attr.type_ "button"
+                     , onClick actions.onToggleSteepness
+                     , Attr.attribute "data-testid" "track-steepness-toggle"
+                     , Attr.attribute "aria-label" slopeLabel
+                     , Attr.title slopeLabel
+                     , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_center, Tw.rounded_xl, Tw.cursor_pointer, Tw.transition_all, Tw.shrink_0 ]
+                     , Attr.style "width" "44px"
+                     , Attr.style "height" "44px"
+                     , Attr.style "background" "rgba(15, 23, 42, 0.65)"
+                     , Attr.style "color" Brand.legoWhite
+                     , Attr.style "border" "1px solid rgba(255, 255, 255, 0.15)"
+                     ]
+                        ++ focusBorderStyle (isFocusedTarget data FocusSteepness)
+                    )
+                    [ MenuIcons.steepness slope |> FeatherIcons.withSize 22 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
                 ]
+            , div
+                [ Attr.attribute "data-testid" "track-course-preview"
+                , Tw.classes [ Tw.w_full, Tw.rounded_xl, Tw.p Th.s2 ]
+                , Attr.style "background" "#07192c"
+                , Attr.style "border" "1px solid rgba(255, 255, 255, 0.1)"
+                ]
+                [ CoursePreview.view (RI18n.mapTitle lang map) data.coursePreview ]
             , -- Right-aligned code + seed row without explanation
               viewSeedRow data actions
             ]
@@ -1147,9 +1156,10 @@ viewMultiplayerLobby data actions room =
         ]
 
 
-{-| Player modes when no room is open: a local / network pair of icon
-buttons, then the 1P / 2P pair (local) or the room buttons and the join field
-(network).
+{-| Unified Racers card when no room is open: flat 4-button mode row (Solo,
+2P Hot-Seat, 2P Online, 2–8P Online Grid), SVG visual mode preview, always-
+visible room-code join row, and status summary (mirroring Brick Sails'
+`Shipyard.viewCrew`).
 -}
 viewNormalPlayerOptions : GarageViewData -> GarageActions msg -> Html msg
 viewNormalPlayerOptions data actions =
@@ -1157,22 +1167,46 @@ viewNormalPlayerOptions data actions =
         lang =
             data.language
 
-        tabButton tab icon label =
-            iconButton
-                { label = label
-                , pressed = Just (data.playerModeTab == tab)
-                , onPress = actions.onSetPlayerModeTab tab
-                , icon = icon
-                , accent = False
-                }
+        modeBtn testId mode icon label target =
+            let
+                isSelected =
+                    data.playMode == mode
+            in
+            button
+                ([ Attr.type_ "button"
+                 , onClick (actions.onSetPlayMode mode)
+                 , Attr.title label
+                 , Attr.attribute "aria-label" label
+                 , Attr.attribute "data-testid" testId
+                 , Attr.attribute "aria-pressed" (boolText isSelected)
+                 , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_center, Tw.rounded_xl, Tw.cursor_pointer, Tw.transition_all, Tw.shrink_0 ]
+                 , Attr.style "width" "44px"
+                 , Attr.style "height" "44px"
+                 , Attr.style "background"
+                    (if isSelected then
+                        Brand.legoYellow
 
-        labelText =
-            case lang of
-                Fi ->
-                    "Kilpailijat"
+                     else
+                        "rgba(15, 23, 42, 0.65)"
+                    )
+                 , Attr.style "color"
+                    (if isSelected then
+                        Brand.legoBlack
 
-                En ->
-                    "Racers"
+                     else
+                        Brand.legoWhite
+                    )
+                 , Attr.style "border"
+                    (if isSelected then
+                        "1px solid " ++ Brand.legoYellow
+
+                     else
+                        "1px solid rgba(255, 255, 255, 0.15)"
+                    )
+                 ]
+                    ++ focusBorderStyle (isFocusedTarget data target)
+                )
+                [ icon |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
     in
     div
         [ Attr.attribute "data-testid" "normal-player-options"
@@ -1214,7 +1248,7 @@ viewNormalPlayerOptions data actions =
                 , Attr.style "writing-mode" "vertical-rl"
                 , Attr.style "transform" "rotate(180deg)"
                 ]
-                [ text labelText ]
+                [ text (RI18n.racersHeading lang) ]
             ]
         , div
             [ Tw.classes
@@ -1227,33 +1261,350 @@ viewNormalPlayerOptions data actions =
                 ]
             ]
             [ div
-                [ Tw.classes
+                [ Attr.attribute "data-testid" "crew-controls-row"
+                , Tw.classes
                     [ Tw.flex
                     , Tw.flex_wrap
                     , Tw.items_center
                     , Tw.justify_center
                     , Bp.sm [ Tw.justify_start ]
-                    , Tw.gap Th.s3
+                    , Tw.gap Th.s2
                     ]
                 ]
                 [ div
-                    [ Tw.classes [ Tw.flex, Tw.rounded_xl, Tw.p Th.s1, Tw.gap Th.s1 ]
+                    [ Attr.attribute "data-testid" "hotseat-options"
                     , Attr.attribute "role" "group"
+                    , Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.items_center, Tw.rounded_xl, Tw.p Th.s1, Tw.gap Th.s1 ]
                     , Attr.style "background" "rgba(15, 23, 42, 0.85)"
                     ]
-                    [ tabButton HotSeatTab FeatherIcons.monitor (RI18n.hotSeatTabLabel lang)
-                    , tabButton NetworkTab FeatherIcons.wifi (RI18n.networkTabLabel lang)
+                    [ modeBtn "mode-solo" SoloPlay FeatherIcons.user (RI18n.singlePlayerModeLabel lang) FocusMode1P
+                    , modeBtn "mode-hotseat" HotSeatTwoPlayer FeatherIcons.users (RI18n.splitScreenModeLabel lang) FocusMode2P
+                    , span [ Tw.classes [ Tw.w_px, Tw.h Th.s7, Tw.mx Th.s1, Tw.self_center ], Attr.style "background" "rgba(255, 255, 255, 0.15)", Attr.attribute "aria-hidden" "true" ] []
+                    , modeBtn "mode-online-2p" OnlineTwoPlayer FeatherIcons.globe (RI18n.createTwoPlayerRoomButton lang) FocusModeOnline2P
+                    , modeBtn "mode-online-8p" OnlineGridSession FeatherIcons.tv (RI18n.createGridRoomButton lang) FocusModeOnline8P
                     ]
-                , case data.playerModeTab of
-                    HotSeatTab ->
-                        viewHotSeatOptions data actions
-
-                    NetworkTab ->
-                        viewNetworkOptions data actions
+                ]
+            , viewCrewVisual lang data.playMode data.roomCode
+            , div
+                [ Attr.attribute "data-testid" "crew-join-row"
+                , Tw.classes [ Tw.flex, Tw.items_center, Tw.gap Th.s2, Tw.w_full ]
+                ]
+                [ input
+                    [ Attr.type_ "text"
+                    , Attr.placeholder (RI18n.roomCodePlaceholder lang)
+                    , Attr.attribute "aria-label" (RI18n.roomCodePlaceholder lang)
+                    , Attr.attribute "autocomplete" "off"
+                    , Attr.attribute "data-testid" "crew-room-input"
+                    , Attr.value data.roomCode
+                    , onInput actions.onRoomCodeChanged
+                    , Tw.classes [ Tw.flex_1, Tw.min_w Th.s0, Tw.px Th.s3, Tw.rounded_lg, Tw.text_base, Bp.sm [ Tw.text_xs ], Tw.font_mono ]
+                    , Attr.style "min-height" "44px"
+                    , Attr.style "background" "rgba(15, 23, 42, 0.8)"
+                    , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
+                    , Attr.style "color" Brand.legoWhite
+                    ]
+                    []
+                , button
+                    [ Attr.type_ "button"
+                    , onClick actions.onOpenQrScanner
+                    , Attr.title (RI18n.scanQrLabel lang)
+                    , Attr.attribute "aria-label" (RI18n.scanQrLabel lang)
+                    , Attr.attribute "data-testid" "crew-scan-qr"
+                    , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_center, Tw.rounded_lg, Tw.cursor_pointer, Tw.shrink_0 ]
+                    , Attr.style "width" "44px"
+                    , Attr.style "height" "44px"
+                    , Attr.style "background" "rgba(15, 23, 42, 0.8)"
+                    , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
+                    , Attr.style "color" Brand.legoWhite
+                    ]
+                    [ FeatherIcons.camera |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+                , button
+                    [ Attr.type_ "button"
+                    , onClick (actions.onJoinMultiplayer data.roomCode)
+                    , Attr.title (RI18n.networkJoinTitle lang)
+                    , Attr.attribute "aria-label" (RI18n.networkJoinTitle lang)
+                    , Attr.attribute "data-testid" "crew-join-button"
+                    , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_center, Tw.rounded_lg, Tw.cursor_pointer, Tw.shrink_0 ]
+                    , Attr.style "width" "44px"
+                    , Attr.style "height" "44px"
+                    , Attr.style "background" Brand.legoYellow
+                    , Attr.style "color" Brand.legoBlack
+                    , Attr.style "border" "none"
+                    ]
+                    [ FeatherIcons.logIn |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
                 ]
             , viewPlayerStatusRow data
             ]
         ]
+
+
+{-| Graphic visualization of the active Racers mode (1P solo, 2P hot-seat split
+screen, 2P linked online race, or 2–8P online grid), mirroring Brick Sails'
+`viewCrewVisual`.
+-}
+viewCrewVisual : Language -> PlayMode -> String -> Html msg
+viewCrewVisual language playMode roomCode =
+    let
+        modeKey =
+            case playMode of
+                SoloPlay ->
+                    "solo"
+
+                HotSeatTwoPlayer ->
+                    "hotseat"
+
+                OnlineTwoPlayer ->
+                    "online-2p"
+
+                OnlineGridSession ->
+                    "online-8p"
+
+        graticule =
+            [ 64, 128, 192, 256 ]
+                |> List.map
+                    (\gx ->
+                        Svg.line
+                            [ SvgAttr.x1 (String.fromInt gx)
+                            , SvgAttr.y1 "6"
+                            , SvgAttr.x2 (String.fromInt gx)
+                            , SvgAttr.y2 "134"
+                            , SvgAttr.stroke "rgba(255,255,255,0.05)"
+                            , SvgAttr.strokeWidth "0.75"
+                            ]
+                            []
+                    )
+                |> (++)
+                    ([ 35, 70, 105 ]
+                        |> List.map
+                            (\gy ->
+                                Svg.line
+                                    [ SvgAttr.x1 "6"
+                                    , SvgAttr.y1 (String.fromInt gy)
+                                    , SvgAttr.x2 "314"
+                                    , SvgAttr.y2 (String.fromInt gy)
+                                    , SvgAttr.stroke "rgba(255,255,255,0.05)"
+                                    , SvgAttr.strokeWidth "0.75"
+                                    ]
+                                    []
+                            )
+                    )
+
+        screenFrame x y w h accent =
+            Svg.rect
+                [ SvgAttr.x (String.fromFloat x)
+                , SvgAttr.y (String.fromFloat y)
+                , SvgAttr.width (String.fromFloat w)
+                , SvgAttr.height (String.fromFloat h)
+                , SvgAttr.rx "8"
+                , SvgAttr.fill "#0b243b"
+                , SvgAttr.stroke accent
+                , SvgAttr.strokeWidth "1.5"
+                ]
+                []
+
+        miniCar cx cy scale bodyColor =
+            let
+                s =
+                    String.fromFloat
+            in
+            Svg.g [ SvgAttr.transform ("translate(" ++ s cx ++ "," ++ s cy ++ ") scale(" ++ s scale ++ ")") ]
+                [ Svg.rect
+                    [ SvgAttr.x "-18"
+                    , SvgAttr.y "-4"
+                    , SvgAttr.width "36"
+                    , SvgAttr.height "11"
+                    , SvgAttr.rx "4"
+                    , SvgAttr.fill bodyColor
+                    ]
+                    []
+                , Svg.path
+                    [ SvgAttr.d "M -10 -4 L -5 -12 L 8 -12 L 13 -4 Z"
+                    , SvgAttr.fill "#e2e8f0"
+                    ]
+                    []
+                , Svg.circle [ SvgAttr.cx "-10", SvgAttr.cy "8", SvgAttr.r "4.5", SvgAttr.fill "#0f172a", SvgAttr.stroke "#cbd5e1", SvgAttr.strokeWidth "1.5" ] []
+                , Svg.circle [ SvgAttr.cx "10", SvgAttr.cy "8", SvgAttr.r "4.5", SvgAttr.fill "#0f172a", SvgAttr.stroke "#cbd5e1", SvgAttr.strokeWidth "1.5" ] []
+                ]
+
+        badge cx cy label bgColor textColor =
+            Svg.g []
+                [ Svg.rect
+                    [ SvgAttr.x (String.fromFloat (cx - 18))
+                    , SvgAttr.y (String.fromFloat (cy - 9))
+                    , SvgAttr.width "36"
+                    , SvgAttr.height "18"
+                    , SvgAttr.rx "9"
+                    , SvgAttr.fill bgColor
+                    ]
+                    []
+                , Svg.text_
+                    [ SvgAttr.x (String.fromFloat cx)
+                    , SvgAttr.y (String.fromFloat (cy + 3.5))
+                    , SvgAttr.textAnchor "middle"
+                    , SvgAttr.fill textColor
+                    , SvgAttr.fontSize "10"
+                    , SvgAttr.fontWeight "800"
+                    ]
+                    [ Svg.text label ]
+                ]
+
+        roadLine x1 y x2 =
+            Svg.line
+                [ SvgAttr.x1 (String.fromFloat x1)
+                , SvgAttr.y1 (String.fromFloat y)
+                , SvgAttr.x2 (String.fromFloat x2)
+                , SvgAttr.y2 (String.fromFloat y)
+                , SvgAttr.stroke "rgba(148, 163, 184, 0.35)"
+                , SvgAttr.strokeWidth "2"
+                , SvgAttr.strokeDasharray "8 6"
+                ]
+                []
+
+        sceneNodes =
+            case playMode of
+                SoloPlay ->
+                    [ screenFrame 54 16 212 108 "rgba(250, 200, 10, 0.7)"
+                    , roadLine 74 92 246
+                    , miniCar 160 72 1.25 Brand.legoYellow
+                    , badge 244 32 "1P" Brand.legoYellow Brand.legoBlack
+                    ]
+
+                HotSeatTwoPlayer ->
+                    [ screenFrame 24 16 272 108 "rgba(250, 200, 10, 0.7)"
+                    , roadLine 36 92 148
+                    , roadLine 172 92 284
+                    , Svg.line
+                        [ SvgAttr.x1 "160"
+                        , SvgAttr.y1 "22"
+                        , SvgAttr.x2 "160"
+                        , SvgAttr.y2 "118"
+                        , SvgAttr.stroke "rgba(255,255,255,0.45)"
+                        , SvgAttr.strokeWidth "1.5"
+                        , SvgAttr.strokeDasharray "4 4"
+                        ]
+                        []
+                    , miniCar 92 74 1.05 Brand.legoYellow
+                    , miniCar 228 74 1.05 "#38bdf8"
+                    , badge 52 32 "P1" Brand.legoYellow Brand.legoBlack
+                    , badge 268 32 "P2" "#38bdf8" Brand.legoBlack
+                    ]
+
+                OnlineTwoPlayer ->
+                    [ Svg.path
+                        [ SvgAttr.d "M 122 46 Q 160 12 198 46"
+                        , SvgAttr.fill "none"
+                        , SvgAttr.stroke Brand.legoYellow
+                        , SvgAttr.strokeWidth "1.75"
+                        , SvgAttr.strokeDasharray "4 3"
+                        ]
+                        []
+                    , Svg.circle [ SvgAttr.cx "160", SvgAttr.cy "29", SvgAttr.r "4", SvgAttr.fill Brand.legoYellow ] []
+                    , screenFrame 20 26 112 94 "rgba(250, 200, 10, 0.7)"
+                    , screenFrame 188 26 112 94 "rgba(56, 189, 248, 0.65)"
+                    , roadLine 32 94 120
+                    , roadLine 200 94 288
+                    , miniCar 76 76 0.95 Brand.legoYellow
+                    , miniCar 244 76 0.95 "#38bdf8"
+                    , badge 160 98 "2P" Brand.legoYellow Brand.legoBlack
+                    ]
+
+                OnlineGridSession ->
+                    let
+                        tileCoords =
+                            [ ( 24, 18, Brand.legoYellow )
+                            , ( 92, 18, "#38bdf8" )
+                            , ( 168, 18, "#38bdf8" )
+                            , ( 236, 18, "#38bdf8" )
+                            , ( 24, 78, "#38bdf8" )
+                            , ( 92, 78, "#38bdf8" )
+                            , ( 168, 78, "#38bdf8" )
+                            , ( 236, 78, Brand.legoYellow )
+                            ]
+
+                        tile ( tx, ty, col ) =
+                            Svg.g []
+                                [ screenFrame tx ty 60 44 "rgba(255,255,255,0.22)"
+                                , miniCar (tx + 30) (ty + 24) 0.56 col
+                                ]
+                    in
+                    [ Svg.line
+                        [ SvgAttr.x1 "54"
+                        , SvgAttr.y1 "40"
+                        , SvgAttr.x2 "266"
+                        , SvgAttr.y2 "100"
+                        , SvgAttr.stroke "rgba(250, 200, 10, 0.35)"
+                        , SvgAttr.strokeWidth "1.25"
+                        , SvgAttr.strokeDasharray "4 3"
+                        ]
+                        []
+                    , Svg.line
+                        [ SvgAttr.x1 "266"
+                        , SvgAttr.y1 "40"
+                        , SvgAttr.x2 "54"
+                        , SvgAttr.y2 "100"
+                        , SvgAttr.stroke "rgba(56, 189, 248, 0.35)"
+                        , SvgAttr.strokeWidth "1.25"
+                        , SvgAttr.strokeDasharray "4 3"
+                        ]
+                        []
+                    ]
+                        ++ List.map tile tileCoords
+                        ++ [ badge 160 70 "2–8P" Brand.legoYellow Brand.legoBlack ]
+
+        trimmedCode =
+            String.trim roomCode
+
+        roomOverlay =
+            if String.isEmpty trimmedCode then
+                []
+
+            else
+                [ Svg.rect
+                    [ SvgAttr.x "96"
+                    , SvgAttr.y "114"
+                    , SvgAttr.width "128"
+                    , SvgAttr.height "20"
+                    , SvgAttr.rx "10"
+                    , SvgAttr.fill Brand.legoYellow
+                    ]
+                    []
+                , Svg.text_
+                    [ SvgAttr.x "160"
+                    , SvgAttr.y "128"
+                    , SvgAttr.textAnchor "middle"
+                    , SvgAttr.fill Brand.legoBlack
+                    , SvgAttr.fontSize "10"
+                    , SvgAttr.fontWeight "800"
+                    ]
+                    [ Svg.text ("→ " ++ trimmedCode) ]
+                ]
+    in
+    Svg.svg
+        [ SvgAttr.viewBox "0 0 320 140"
+        , SvgAttr.width "100%"
+        , SvgAttr.preserveAspectRatio "xMidYMid meet"
+        , Attr.style "border-radius" "12px"
+        , Attr.attribute "role" "img"
+        , Attr.attribute "aria-label" (RI18n.crewVisualLabel language)
+        , Attr.attribute "data-testid" "crew-mode-visual"
+        , Attr.attribute "data-mode" modeKey
+        ]
+        (Svg.title [] [ Svg.text (RI18n.crewVisualLabel language) ]
+            :: Svg.rect
+                [ SvgAttr.x "0"
+                , SvgAttr.y "0"
+                , SvgAttr.width "320"
+                , SvgAttr.height "140"
+                , SvgAttr.rx "8"
+                , SvgAttr.fill "#07192c"
+                , SvgAttr.stroke "rgba(255,255,255,0.10)"
+                , SvgAttr.strokeWidth "1"
+                ]
+                []
+            :: graticule
+            ++ sceneNodes
+            ++ roomOverlay
+        )
 
 
 {-| A written description of the chosen gameplay combination under the racer controls.
@@ -1265,41 +1616,55 @@ viewPlayerStatusRow data =
             data.language
 
         desc =
-            case data.playerModeTab of
-                HotSeatTab ->
-                    case data.raceMode of
-                        SinglePlayer ->
-                            case lang of
-                                Fi ->
-                                    "Yksinpeli haamuautoa vastaan"
+            if not (String.isEmpty (String.trim data.roomCode)) then
+                case lang of
+                    Fi ->
+                        "Liittymässä huoneeseen: " ++ String.trim data.roomCode
 
-                                En ->
-                                    "Single player vs ghost car"
+                    En ->
+                        "Joining room: " ++ String.trim data.roomCode
 
-                        SplitScreenTwoPlayer ->
-                            case lang of
-                                Fi ->
-                                    "Jaettu ruutu (2 pelaajaa samalla laitteella)"
-
-                                En ->
-                                    "Split screen (2 players on this device)"
-
-                NetworkTab ->
-                    if not (String.isEmpty (String.trim data.roomCode)) then
+            else
+                case data.playMode of
+                    SoloPlay ->
                         case lang of
                             Fi ->
-                                "Liittymässä huoneeseen: " ++ String.trim data.roomCode
+                                if data.showGhost then
+                                    "Yksinpeli haamuvertailulla (1 pelaaja)"
+
+                                else
+                                    "Yksinpeli (1 pelaaja)"
 
                             En ->
-                                "Joining room: " ++ String.trim data.roomCode
+                                if data.showGhost then
+                                    "Solo race with pace ghost (1 player)"
 
-                    else
+                                else
+                                    "Solo race (1 player)"
+
+                    HotSeatTwoPlayer ->
                         case lang of
                             Fi ->
-                                "Verkkopeli • Avaa huone tai syötä koodi"
+                                "Jaettu ruutu (2 pelaajaa tällä laitteella)"
 
                             En ->
-                                "Network race • Host room or enter code"
+                                "Split screen (2 players on this device)"
+
+                    OnlineTwoPlayer ->
+                        case lang of
+                            Fi ->
+                                "2 pelaajan verkkohuone • Paina Kisaan avataksesi"
+
+                            En ->
+                                "2-player online room • Press Race to host"
+
+                    OnlineGridSession ->
+                        case lang of
+                            Fi ->
+                                "2–8 pelaajan verkkohuone • Paina Kisaan avataksesi"
+
+                            En ->
+                                "2–8 player online room • Press Race to host"
     in
     div
         [ Attr.attribute "data-testid" "player-status-row"
@@ -1324,87 +1689,297 @@ viewPlayerStatusRow data =
         ]
 
 
-{-| One or two players on this device, as a pair of icon buttons.
+{-| Game settings card next to Track and Racers: sturdy/no-damage car toggle,
+PB pace ghost toggle, sound toggle, and always-visible fullscreen toggle
+(mirroring Brick Sails' `Shipyard.viewConfigSection`).
 -}
-viewHotSeatOptions : GarageViewData -> GarageActions msg -> Html msg
-viewHotSeatOptions data actions =
+viewConfigSection : GarageViewData -> GarageActions msg -> Html msg
+viewConfigSection data actions =
     let
         lang =
             data.language
 
-        modeButton mode icon label target =
-            iconButtonWith
-                { label = label
-                , pressed = Just (data.raceMode == mode)
-                , onPress = actions.onSetRaceMode mode
-                , icon = icon
-                , accent = False
-                , xboxHint = Nothing
-                , xboxConnected = data.xboxConnected
-                , focused = isFocusedTarget data target
-                }
-    in
-    div [ Attr.attribute "data-testid" "hotseat-options", Tw.classes [ Tw.flex, Tw.rounded_xl, Tw.p Th.s1, Tw.gap Th.s1 ], Attr.attribute "role" "group", Attr.style "background" "rgba(15, 23, 42, 0.85)" ]
-        [ modeButton SinglePlayer FeatherIcons.user (RI18n.singlePlayerModeLabel lang) FocusMode1P
-        , modeButton SplitScreenTwoPlayer FeatherIcons.users (RI18n.splitScreenModeLabel lang) FocusMode2P
-        ]
+        fsLabel =
+            if data.isFullscreen then
+                RI18n.exitFullscreenLabel lang
 
+            else
+                RI18n.fullscreenLabel lang
 
-{-| Network play: create a two-player room or a grid room, or join a room by
-its code or its QR code.
--}
-viewNetworkOptions : GarageViewData -> GarageActions msg -> Html msg
-viewNetworkOptions data actions =
-    let
-        lang =
-            data.language
-    in
-    div [ Attr.attribute "data-testid" "network-options", Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.justify_center, Tw.items_center, Tw.gap Th.s2 ] ]
-        [ iconButton
-            { label = RI18n.createTwoPlayerRoomButton lang
-            , pressed = Nothing
-            , onPress = actions.onStartHostMultiplayer TwoPlayers
-            , icon = FeatherIcons.userPlus
-            , accent = True
-            }
-        , iconButton
-            { label = RI18n.createGridRoomButton lang
-            , pressed = Nothing
-            , onPress = actions.onStartHostMultiplayer GridSession
-            , icon = FeatherIcons.tv
-            , accent = True
-            }
-        , div [ Tw.classes [ Tw.flex, Tw.items_center, Tw.gap Th.s1 ] ]
-            [ input
-                [ Attr.type_ "text"
-                , Attr.placeholder (RI18n.roomCodePlaceholder lang)
-                , Attr.attribute "aria-label" (RI18n.roomCodePlaceholder lang)
-                , Attr.value data.roomCode
-                , onInput actions.onRoomCodeChanged
-                , Tw.classes [ Tw.px Th.s3, Tw.rounded_lg, Tw.text_base, Tw.font_mono ]
-                , Attr.style "height" "44px"
-                , Attr.style "width" "8rem"
-                , Attr.style "background" "rgba(15, 23, 42, 0.8)"
-                , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
-                , Attr.style "color" Brand.legoWhite
+        fsIcon =
+            if data.isFullscreen then
+                FeatherIcons.minimize2
+
+            else
+                FeatherIcons.maximize2
+
+        audioLabel =
+            if data.audioMuted then
+                RI18n.audioMutedLabel lang
+
+            else
+                RI18n.audioUnmutedLabel lang
+
+        audioIcon =
+            if data.audioMuted then
+                FeatherIcons.volumeX
+
+            else
+                FeatherIcons.volume2
+
+        ghostLabel =
+            if data.showGhost then
+                RI18n.ghostCarOnLabel lang
+
+            else
+                RI18n.ghostCarOffLabel lang
+
+        ghostIcon =
+            if data.showGhost then
+                FeatherIcons.eye
+
+            else
+                FeatherIcons.eyeOff
+
+        damageLabel =
+            if data.noDamage then
+                RI18n.noDamageLabel lang
+
+            else
+                RI18n.damageOnLabel lang
+
+        statusParts =
+            [ if data.noDamage then
+                RI18n.noDamageLabel lang
+
+              else
+                RI18n.damageOnLabel lang
+            , ghostLabel
+            , if data.audioMuted then
+                RI18n.audioOffLabel lang
+
+              else
+                RI18n.audioOnLabel lang
+            ]
+                ++ (if data.isFullscreen then
+                        [ RI18n.fullscreenLabel lang ]
+
+                    else
+                        []
+                   )
+
+        statusText =
+            String.join " • " statusParts
+
+        configToggle testId msg label active icon maybeBtn target =
+            let
+                baseIcon =
+                    icon |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+            in
+            button
+                ([ Attr.type_ "button"
+                 , onClick msg
+                 , Attr.title label
+                 , Attr.attribute "aria-label" label
+                 , Attr.attribute "aria-pressed" (boolText active)
+                 , Attr.attribute "data-testid" testId
+                 , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_center, Tw.rounded_xl, Tw.cursor_pointer, Tw.transition_all, Tw.shrink_0 ]
+                 , Attr.style "width" "44px"
+                 , Attr.style "height" "44px"
+                 , Attr.style "background"
+                    (if active then
+                        Brand.legoYellow
+
+                     else
+                        "rgba(15, 23, 42, 0.8)"
+                    )
+                 , Attr.style "color"
+                    (if active then
+                        Brand.legoBlack
+
+                     else
+                        Brand.legoWhite
+                    )
+                 , Attr.style "border"
+                    (if active then
+                        "1px solid " ++ Brand.legoYellow
+
+                     else
+                        "1px solid rgba(148, 163, 184, 0.3)"
+                    )
+                 ]
+                    ++ focusBorderStyle (isFocusedTarget data target)
+                )
+                [ case maybeBtn of
+                    Just btn ->
+                        XboxHints.hintOrIcon data.xboxConnected btn baseIcon
+
+                    Nothing ->
+                        baseIcon
                 ]
-                []
-            , iconButton
-                { label = RI18n.networkJoinTitle lang
-                , pressed = Nothing
-                , onPress = actions.onJoinMultiplayer data.roomCode
-                , icon = FeatherIcons.logIn
-                , accent = False
-                }
-            , iconButton
-                { label = RI18n.scanQrLabel lang
-                , pressed = Nothing
-                , onPress = actions.onOpenQrScanner
-                , icon = FeatherIcons.camera
-                , accent = False
-                }
+    in
+    div
+        [ Attr.attribute "aria-label" (RI18n.configHeading lang)
+        , Attr.attribute "data-testid" "config-section"
+        , Tw.classes
+            [ Tw.flex
+            , Tw.flex_row
+            , Tw.items_stretch
+            , Tw.gap Th.s3
+            , Tw.p Th.s3
+            , Tw.rounded_2xl
+            , Tw.border
+            , Tw.w_full
+            , Tw.h_full
+            , Bp.md [ Tw.col_span_2 ]
+            , Bp.lg [ Tw.col_span_1 ]
+            ]
+        , Attr.style "background" "rgba(13, 34, 53, 0.95)"
+        , Attr.style "border-color" "rgba(255, 255, 255, 0.1)"
+        ]
+        [ div
+            [ Tw.classes
+                [ Tw.flex
+                , Tw.items_center
+                , Tw.justify_center
+                , Tw.select_none
+                , Tw.shrink_0
+                , Tw.pr Th.s3
+                , Tw.border_r
+                ]
+            , Attr.style "border-color" "rgba(255, 255, 255, 0.1)"
+            , Attr.attribute "aria-hidden" "true"
+            ]
+            [ span
+                [ Tw.classes
+                    [ Tw.text_xs
+                    , Tw.font_black
+                    , Tw.uppercase
+                    , Tw.tracking_widest
+                    ]
+                , Attr.style "color" Brand.legoYellow
+                , Attr.style "writing-mode" "vertical-rl"
+                , Attr.style "transform" "rotate(180deg)"
+                ]
+                [ text (RI18n.configHeading lang) ]
+            ]
+        , div
+            [ Tw.classes
+                [ Tw.flex_1
+                , Tw.flex
+                , Tw.flex_col
+                , Tw.justify_between
+                , Tw.gap Th.s2
+                , Tw.min_w Th.s0
+                ]
+            ]
+            [ div
+                [ Attr.attribute "data-testid" "config-controls-row"
+                , Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.items_center, Tw.gap Th.s2 ]
+                ]
+                [ configToggle "no-damage-toggle" actions.onToggleNoDamage damageLabel data.noDamage FeatherIcons.shield Nothing FocusNoDamage
+                , configToggle "ghost-toggle" actions.onToggleShowGhost ghostLabel data.showGhost ghostIcon Nothing FocusShowGhost
+                , configToggle "audio-toggle" actions.onToggleAudio audioLabel (not data.audioMuted) audioIcon (Just BtnView) FocusAudio
+                , configToggle "fullscreen-toggle" actions.onToggleFullscreen fsLabel data.isFullscreen fsIcon Nothing FocusFullscreen
+                ]
+            , div
+                [ Attr.attribute "data-testid" "config-status-row"
+                , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_end, Tw.gap Th.s1_dot_5, Tw.pt Th.s1, Tw.w_full ]
+                ]
+                [ span
+                    [ Tw.classes [ Tw.px Th.s2, Tw.py Th.s1, Tw.text_xs ]
+                    , Attr.style "color" "#94a3b8"
+                    ]
+                    [ text statusText ]
+                ]
             ]
         ]
+
+
+{-| Main menu help modal explaining car building, track selection, 2-gamepad
+split screen & multiplayer, and Xbox controller shortcuts.
+-}
+viewHelpModal : GarageViewData -> GarageActions msg -> Html msg
+viewHelpModal data actions =
+    if data.helpOpen then
+        let
+            lang =
+                data.language
+
+            helpRow icon iconColor testId copy =
+                div
+                    [ Attr.attribute "data-testid" testId
+                    , Tw.classes [ Tw.flex, Tw.items_center, Tw.gap Th.s2_dot_5, Tw.text_xs, Tw.p Th.s3, Tw.rounded_xl, Tw.border ]
+                    , Attr.style "color" "#cbd5e1"
+                    , Attr.style "background" "rgba(255, 255, 255, 0.05)"
+                    , Attr.style "border-color" "rgba(255, 255, 255, 0.1)"
+                    ]
+                    [ span [ Attr.style "color" iconColor, Attr.style "flex-shrink" "0", Attr.style "display" "inline-flex" ]
+                        [ icon |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+                    , span [] [ text copy ]
+                    ]
+        in
+        div
+            [ Tw.classes [ Tw.fixed, Tw.z_50, Tw.flex, Tw.items_center, Tw.justify_center, Tw.p Th.s4 ]
+            , Attr.style "inset" "0"
+            ]
+            [ div
+                [ Attr.attribute "data-testid" "garage-help-backdrop"
+                , Attr.attribute "aria-hidden" "true"
+                , onClick actions.onToggleHelp
+                , Tw.classes [ Tw.absolute ]
+                , Attr.style "inset" "0"
+                , Attr.style "background" "rgba(0, 0, 0, 0.75)"
+                ]
+                []
+            , div
+                [ Attr.attribute "data-testid" "garage-help-panel"
+                , Attr.attribute "role" "dialog"
+                , Attr.attribute "aria-modal" "true"
+                , Attr.attribute "aria-labelledby" "garage-help-title"
+                , Attr.tabindex -1
+                , Tw.classes [ Tw.relative, Tw.w_full, Tw.max_h_full, Tw.overflow_y_auto, Tw.border, Tw.rounded_3xl, Tw.p Th.s6, Tw.flex, Tw.flex_col, Tw.gap Th.s3 ]
+                , Attr.style "max-width" "26rem"
+                , Attr.style "background" "rgba(15, 23, 42, 0.96)"
+                , Attr.style "border-color" "rgba(255, 255, 255, 0.15)"
+                , Attr.style "color" Brand.legoWhite
+                , Attr.style "box-shadow" "0 20px 50px rgba(0, 0, 0, 0.6)"
+                ]
+                [ div
+                    [ Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_between, Tw.border_b, Tw.pb Th.s3 ]
+                    , Attr.style "border-color" "rgba(255, 255, 255, 0.1)"
+                    ]
+                    [ span
+                        [ Attr.id "garage-help-title"
+                        , Tw.classes [ Tw.text_lg, Tw.font_black, Tw.tracking_wide, Tw.flex, Tw.items_center, Tw.gap Th.s2 ]
+                        ]
+                        [ FeatherIcons.helpCircle |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                        , text (RI18n.garageHelpTitle lang)
+                        ]
+                    , button
+                        [ Attr.type_ "button"
+                        , Attr.attribute "data-testid" "garage-help-close"
+                        , Attr.title (RI18n.closeDialog lang)
+                        , Attr.attribute "aria-label" (RI18n.closeDialog lang)
+                        , onClick actions.onToggleHelp
+                        , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_center, Tw.rounded_full, Tw.cursor_pointer ]
+                        , Attr.style "width" "44px"
+                        , Attr.style "height" "44px"
+                        , Attr.style "background" "rgba(255, 255, 255, 0.1)"
+                        , Attr.style "border" "none"
+                        , Attr.style "color" Brand.legoWhite
+                        ]
+                        [ XboxHints.smallHintOrIcon data.xboxConnected BtnB (FeatherIcons.x |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]) ]
+                    ]
+                , helpRow FeatherIcons.truck "#38bdf8" "garage-help-cars" (RI18n.garageHelpCars lang)
+                , helpRow FeatherIcons.map "#fbbf24" "garage-help-track" (RI18n.garageHelpTrack lang)
+                , helpRow FeatherIcons.users "#34d399" "garage-help-multiplayer" (RI18n.garageHelpMultiplayer lang)
+                , helpRow FeatherIcons.sliders "#a78bfa" "garage-help-controls" (RI18n.garageHelpControls lang)
+                ]
+            ]
+
+    else
+        text ""
 
 
 {-| Render a scannable QR Code element.
