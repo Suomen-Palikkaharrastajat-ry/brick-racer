@@ -906,11 +906,21 @@ computeCurvatureAndBanking pts =
                 tangent =
                     normalizeSafe rawTan (vec3 0 0 1)
 
+                prev2 =
+                    Array.get (max 0 (i - 2)) arr
+                        |> Maybe.map .center
+                        |> Maybe.withDefault prevCenter
+
+                next2 =
+                    Array.get (min (n - 1) (i + 2)) arr
+                        |> Maybe.map .center
+                        |> Maybe.withDefault nextCenter
+
                 tanIn =
-                    normalizeXZ (Vec3.sub curr.center prevCenter)
+                    normalizeXZ (Vec3.sub curr.center prev2)
 
                 tanOut =
-                    normalizeXZ (Vec3.sub nextCenter curr.center)
+                    normalizeXZ (Vec3.sub next2 curr.center)
 
                 -- Signed turning rate around +Y (positive = curve bends toward driver's left/+X)
                 signedCurve =
@@ -920,7 +930,7 @@ computeCurvatureAndBanking pts =
                     smoothstep 18.0 42.0 curr.arcS
 
                 bankingRad =
-                    clamp -0.25 0.25 (signedCurve * 2.2) * bankingEnvelope
+                    clamp -0.45 0.45 (signedCurve * 2.4) * bankingEnvelope
 
                 rightXZ =
                     normalizeSafe (vec3 -(Vec3.getZ tangent) 0 (Vec3.getX tangent)) (vec3 -1 0 0)

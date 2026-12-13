@@ -15,6 +15,7 @@ comment.
 Changelog of the expected values:
 
   - g1: first pinned values.
+  - g1b: stronger banked curves (`±0.45 rad`) in `Racer.Track` shifted `farmland-summer-clear-1` ramp/scenery placement.
 
 -}
 
@@ -81,15 +82,15 @@ golden =
             , ( "Cottage", 4 )
             , ( "CountdownBoard", 4 )
             , ( "Crate", 5 )
-            , ( "FenceSection", 122 )
+            , ( "FenceSection", 132 )
             , ( "GardenGnome", 3 )
             , ( "HayBale", 12 )
             , ( "LeafyTree", 13 )
             , ( "PineTree", 1 )
             , ( "PitGarage", 3 )
-            , ( "Rock", 2 )
+            , ( "Rock", 3 )
             , ( "Signpost", 2 )
-            , ( "TileStack", 3 )
+            , ( "TileStack", 2 )
             ]
         }
       )

@@ -831,8 +831,15 @@ stepOnGround dt track spec input state =
         rollTorqueAccel =
             rollTorqueInput / max 1.5 spec.inertia.roll
 
+        targetRoadRoll =
+            if isGroundedNow then
+                asin (clamp -0.85 0.85 (Vec3.dot right centerTerrain.normal))
+
+            else
+                0.0
+
         rollSpringAccel =
-            -36.0 * state.roll
+            36.0 * (targetRoadRoll - state.roll)
 
         nextRollRate =
             clamp -4.5 4.5 ((state.rollRate + (rollTorqueAccel + rollSpringAccel) * dt) / (1.0 + 14.0 * dt))
