@@ -1,12 +1,16 @@
 module Racer.Render exposing
-    ( RenderCarSlot
+    ( QualityOptions
+    , RenderCarSlot
     , buildCarWorldMatrix
+    , carPlacedParts
     , carStyleFor
     , renderCarWithStyleAndSpins
     , renderGarageViewport
     , renderRaceViewport
     , renderRaceViewportMulti
+    , renderRaceViewportMultiWithQuality
     , renderVehicle
+    , subAssemblyParentMatrix
     )
 
 {-| WebGL rendering compositor for Brick Racer's Garage Inspector and 3D Race View.
@@ -24,17 +28,19 @@ WebGL context once Elm has dropped it from the page.
 
 import Array
 import Game.MapParams exposing (MapParams)
+import Game.Quality as Quality exposing (QualityTier(..))
 import Html exposing (Html)
 import Html.Attributes as Attr
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
-import Racer.Analyze exposing (CarMeshBundle)
+import Racer.Analyze exposing (CarMeshBundle, CarSubAssembly(..), DynamicSubMesh)
+import Racer.Debris exposing (DebrisPiece, PlacedPart)
 import Racer.Precipitation as Rain
 import Racer.Scenery as Scenery exposing (Props)
 import Racer.TerrainMesh exposing (TrackChunk, TrackRenderBundle)
-import Racer.TerrainShader as TerrainShader exposing (DebrisPiece, TerrainVertex)
+import Racer.TerrainShader as TerrainShader exposing (TerrainVertex)
 import Racer.Track as Track
-import Racer.Types exposing (GeneratedTrack, PhysicsState, SteeringMechanism(..), VehicleSpec, lduPerMeter, lduToMeters)
+import Racer.Types exposing (GeneratedTrack, PhysicsState, SteeringMechanism(..), VehicleSpec, WheelSpec, lduPerMeter, lduToMeters)
 import Racer.World as World
 import Render.Camera as Camera exposing (Camera)
 import Render.Instanced as Instanced
@@ -100,6 +106,125 @@ buildCarWorldMatrix physics =
         |> (\m -> Mat4.mul m pitchMat)
 
 
+steeringWheelAxis : Vec3
+steeringWheelAxis =
+    Vec3.normalize (vec3 0 0.65 0.75)
+
+
+wheelWorldMatrix : Mat4 -> Float -> Maybe DynamicSubMesh -> WheelSpec -> Float -> Mat4
+wheelWorldMatrix carInMeters visualYaw steeringBogie wheel spinAngle =
+    let
+        steerTransform =
+            if wheel.isSteerable then
+                Mat4.makeRotate visualYaw (vec3 0 1 0)
+
+            else
+                Mat4.identity
+
+        -- Roll each wheel about its own axle. The mesh is centred on
+        -- its hub in car space, so the spin is applied before the
+        -- steering and hub transforms. A fixed X axis made wheels whose
+        -- axle is not along X wobble and shake as they turned.
+        spinTransform =
+            Mat4.makeRotate spinAngle wheel.spinAxis
+    in
+    case ( wheel.isSteerable, steeringBogie ) of
+        ( True, Just bogie ) ->
+            carInMeters
+                |> (\m -> Mat4.mul m (Mat4.makeTranslate bogie.pivotLdu))
+                |> (\m -> Mat4.mul m steerTransform)
+                |> (\m -> Mat4.mul m (Mat4.makeTranslate (Vec3.sub wheel.localHubPosLdu bogie.pivotLdu)))
+                |> (\m -> Mat4.mul m spinTransform)
+
+        _ ->
+            carInMeters
+                |> (\m -> Mat4.mul m (Mat4.makeTranslate wheel.localHubPosLdu))
+                |> (\m -> Mat4.mul m steerTransform)
+                |> (\m -> Mat4.mul m spinTransform)
+
+
+{-| Live parent world matrix (mapping Y-up model-space LDU to world meters) for
+an articulated car sub-assembly, matching `renderVehicle` vertex-for-vertex
+including steering yaw and per-wheel spin angles.
+-}
+subAssemblyParentMatrix : PhysicsState -> VehicleSpec -> CarMeshBundle -> CarSubAssembly -> Mat4
+subAssemblyParentMatrix physics spec meshes subAssembly =
+    let
+        carInMeters =
+            Mat4.mul (buildCarWorldMatrix physics) lduToMetersMatrix
+
+        visualYaw =
+            -physics.steerAngle
+
+        chassisMat =
+            Mat4.mul carInMeters spec.modelToCarMatrix
+
+        dynamicMat maybeSub rotMat =
+            case maybeSub of
+                Just sub ->
+                    carInMeters
+                        |> (\m -> Mat4.mul m (Mat4.makeTranslate sub.pivotLdu))
+                        |> (\m -> Mat4.mul m rotMat)
+                        |> (\m -> Mat4.mul m (Mat4.makeTranslate (Vec3.negate sub.pivotLdu)))
+                        |> (\m -> Mat4.mul m spec.modelToCarMatrix)
+
+                Nothing ->
+                    chassisMat
+    in
+    case subAssembly of
+        Chassis ->
+            chassisMat
+
+        Bogie ->
+            dynamicMat meshes.steeringBogie (Mat4.makeRotate visualYaw (vec3 0 1 0))
+
+        LeftKnuckle ->
+            dynamicMat meshes.steeringLeftKnuckle (Mat4.makeRotate visualYaw (vec3 0 1 0))
+
+        RightKnuckle ->
+            dynamicMat meshes.steeringRightKnuckle (Mat4.makeRotate visualYaw (vec3 0 1 0))
+
+        SteeringWheel ->
+            dynamicMat meshes.steeringWheel (Mat4.makeRotate (visualYaw * 2.2) steeringWheelAxis)
+
+        Wheel idx ->
+            let
+                paddedSpins =
+                    padSpins (List.length meshes.wheelMeshes) physics.wheelSpinAngles
+
+                maybeWheel =
+                    List.map2 Tuple.pair (List.map .wheel meshes.wheelMeshes) paddedSpins
+                        |> List.drop idx
+                        |> List.head
+            in
+            case maybeWheel of
+                Just ( wheel, spinAngle ) ->
+                    wheelWorldMatrix carInMeters visualYaw meshes.steeringBogie wheel spinAngle
+                        |> (\m -> Mat4.mul m (Mat4.makeTranslate (Vec3.negate wheel.localHubPosLdu)))
+                        |> (\m -> Mat4.mul m spec.modelToCarMatrix)
+
+                Nothing ->
+                    chassisMat
+
+
+{-| Pair every constituent part of a vehicle with its live world parent matrix
+(including steering and wheel spin), ready for `Racer.Debris.spawnFromPlacedParts`.
+-}
+carPlacedParts : PhysicsState -> VehicleSpec -> CarMeshBundle -> List PlacedPart
+carPlacedParts physics spec meshes =
+    List.map
+        (\p ->
+            { part =
+                { file = p.file
+                , color = p.color
+                , localToParent = p.localToParent
+                }
+            , parentWorld = subAssemblyParentMatrix physics spec meshes p.subAssembly
+            }
+        )
+        meshes.debrisParts
+
+
 {-| Render the static and articulated brick sub-assemblies of a vehicle in world space.
 -}
 renderVehicle :
@@ -147,7 +272,7 @@ renderVehicle worldMat steerRad wheelSpins camera style meshes width height =
             renderDynamic meshes.steeringRightKnuckle (Mat4.makeRotate visualYaw (vec3 0 1 0))
 
         steeringWheelEntities =
-            renderDynamic meshes.steeringWheel (Mat4.makeRotate (visualYaw * 2.2) (Vec3.normalize (vec3 0 0.65 0.75)))
+            renderDynamic meshes.steeringWheel (Mat4.makeRotate (visualYaw * 2.2) steeringWheelAxis)
 
         paddedSpins =
             padSpins (List.length meshes.wheelMeshes) wheelSpins
@@ -156,35 +281,8 @@ renderVehicle worldMat steerRad wheelSpins camera style meshes width height =
             List.map2
                 (\{ wheel, scene } spinAngle ->
                     let
-                        steerTransform =
-                            case wheel.isSteerable of
-                                True ->
-                                    Mat4.makeRotate visualYaw (vec3 0 1 0)
-
-                                False ->
-                                    Mat4.identity
-
-                        -- Roll each wheel about its own axle. The mesh is centred on
-                        -- its hub in car space, so the spin is applied before the
-                        -- steering and hub transforms. A fixed X axis made wheels whose
-                        -- axle is not along X wobble and shake as they turned.
-                        spinTransform =
-                            Mat4.makeRotate spinAngle wheel.spinAxis
-
                         wheelWorld =
-                            case ( wheel.isSteerable, meshes.steeringBogie ) of
-                                ( True, Just bogie ) ->
-                                    carInMeters
-                                        |> (\m -> Mat4.mul m (Mat4.makeTranslate bogie.pivotLdu))
-                                        |> (\m -> Mat4.mul m steerTransform)
-                                        |> (\m -> Mat4.mul m (Mat4.makeTranslate (Vec3.sub wheel.localHubPosLdu bogie.pivotLdu)))
-                                        |> (\m -> Mat4.mul m spinTransform)
-
-                                _ ->
-                                    carInMeters
-                                        |> (\m -> Mat4.mul m (Mat4.makeTranslate wheel.localHubPosLdu))
-                                        |> (\m -> Mat4.mul m steerTransform)
-                                        |> (\m -> Mat4.mul m spinTransform)
+                            wheelWorldMatrix carInMeters visualYaw meshes.steeringBogie wheel spinAngle
                     in
                     Scene.renderSceneWithTransform wheelWorld scene camera style width height
                 )
@@ -332,6 +430,14 @@ renderRaceViewport bundle track spec meshes props shadowMesh physics debris race
         attrs
 
 
+{-| Adaptive quality tier and dynamic resolution scale for race rendering.
+-}
+type alias QualityOptions =
+    { quality : QualityTier
+    , renderScale : Float
+    }
+
+
 {-| Render the 3D racing viewport with support for multiple simultaneous vehicles
 (e.g. Player 1 + Player 2 in split-screen racing). The `Float` after the
 debris is the race clock in seconds, which times the rain and snow.
@@ -350,6 +456,39 @@ renderRaceViewportMulti :
     -> List (Html.Attribute msg)
     -> Html msg
 renderRaceViewportMulti bundle track cars props shadowMesh debris raceTimeS camera w h attrs =
+    renderRaceViewportMultiWithQuality
+        { quality = High, renderScale = 1.0 }
+        bundle
+        track
+        cars
+        props
+        shadowMesh
+        debris
+        raceTimeS
+        camera
+        w
+        h
+        attrs
+
+
+{-| Render the 3D racing viewport with adaptive `QualityOptions` (chunk
+lookahead, debris distance culling, edge-shader & MSAA gating).
+-}
+renderRaceViewportMultiWithQuality :
+    QualityOptions
+    -> TrackRenderBundle
+    -> GeneratedTrack
+    -> List RenderCarSlot
+    -> Props
+    -> WebGL.Mesh TerrainVertex
+    -> List DebrisPiece
+    -> Float
+    -> Camera
+    -> Int
+    -> Int
+    -> List (Html.Attribute msg)
+    -> Html msg
+renderRaceViewportMultiWithQuality qualityOpts bundle track cars props shadowMesh debris raceTimeS camera w h attrs =
     let
         safeW =
             max 1 w
@@ -377,8 +516,19 @@ renderRaceViewportMulti bundle track cars props shadowMesh debris raceTimeS came
         currentChunk =
             max 0 (floor (primaryProgress / bundle.chunkSizeM))
 
+        chunkLookahead =
+            case qualityOpts.quality of
+                High ->
+                    4
+
+                Balanced ->
+                    3
+
+                Low ->
+                    2
+
         chunkIndices =
-            List.range (max 0 (currentChunk - 1)) (min (Array.length bundle.chunks - 1) (currentChunk + 4))
+            List.range (max 0 (currentChunk - 1)) (min (Array.length bundle.chunks - 1) (currentChunk + chunkLookahead))
 
         -- A storm's lightning, timed by how far the leading car has come.
         flash =
@@ -398,16 +548,40 @@ renderRaceViewportMulti bundle track cars props shadowMesh debris raceTimeS came
         groundEntities =
             List.map (\c -> TerrainShader.groundEntity c.mesh bundle.map flash camera safeW safeH) visibleChunks
 
+        enableEdges =
+            Quality.edgeShaderEnabled qualityOpts.quality qualityOpts.renderScale
+
+        sceneryOpts =
+            { enableEdges = enableEdges
+            , reachScale =
+                case qualityOpts.quality of
+                    High ->
+                        1.0
+
+                    Balanced ->
+                        0.75
+
+                    Low ->
+                        0.55
+            }
+
         propEntities =
             List.concatMap
                 (\c ->
-                    Scenery.archEntities propView inView props c.arches
-                        ++ Scenery.obstacleEntities bundle.map.season propView inView props c.scenery
+                    Scenery.archEntitiesWith sceneryOpts propView inView props c.arches
+                        ++ Scenery.obstacleEntitiesWith sceneryOpts bundle.map.season propView inView props c.scenery
                 )
                 visibleChunks
 
-        style =
+        baseStyle =
             carStyleFor bundle.map
+
+        style =
+            if enableEdges then
+                baseStyle
+
+            else
+                { baseStyle | edgeWidth = 0.0 }
 
         renderOneCar { spec, meshes, physics } =
             let
@@ -482,8 +656,19 @@ renderRaceViewportMulti bundle track cars props shadowMesh debris raceTimeS came
                 |> List.filter (\car -> car.physics.integrity > 0.0)
                 |> List.concatMap renderOneCar
 
+        visibleDebris =
+            case qualityOpts.quality of
+                High ->
+                    debris
+
+                Balanced ->
+                    List.filter (\d -> Vec3.distance camera.target d.position <= 65.0) debris
+
+                Low ->
+                    List.filter (\d -> Vec3.distance camera.target d.position <= 40.0) debris
+
         debrisEntities =
-            Scenery.debrisEntities propView props debris
+            Scenery.debrisEntities propView props visibleDebris
 
         precipitationEntities =
             case cars of
@@ -500,13 +685,23 @@ renderRaceViewportMulti bundle track cars props shadowMesh debris raceTimeS came
                 ++ propEntities
                 ++ debrisEntities
                 ++ precipitationEntities
+
+        webglOptions =
+            if enableEdges then
+                [ WebGL.alpha False
+                , WebGL.depth 1
+                , WebGL.antialias
+                , WebGL.clearColor 0.78 0.89 0.96 1.0
+                ]
+
+            else
+                [ WebGL.alpha False
+                , WebGL.depth 1
+                , WebGL.clearColor 0.78 0.89 0.96 1.0
+                ]
     in
     WebGL.toHtmlWith
-        [ WebGL.alpha False
-        , WebGL.depth 1
-        , WebGL.antialias
-        , WebGL.clearColor 0.78 0.89 0.96 1.0
-        ]
+        webglOptions
         ([ Attr.width safeW
          , Attr.height safeH
          , Attr.style "display" "block"

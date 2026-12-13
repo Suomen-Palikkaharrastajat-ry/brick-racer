@@ -6,7 +6,6 @@ module Racer.TerrainMesh exposing
     , buildTrackRenderBundle
     , rebuildChunkScenery
     , roadColors
-    , sceneryDebrisStyle
     )
 
 {-| Chunked WebGL countryside ground (unpaved road, verges and fields, launch
@@ -919,80 +918,6 @@ archSpot smp kind =
     , halfWidth = smp.halfWidth + 0.3
     , kind = kind
     }
-
-
-
--- ── Debris of smashed scenery ────────────────────────────────────────────────
-
-
-{-| How a smashed scenery piece breaks up: the brick colors it is built from,
-how many loose bricks fly off (kept small for mobile), and their size scale.
--}
-sceneryDebrisStyle : ObstacleKind -> { colors : List Vec3, count : Int, scale : Float }
-sceneryDebrisStyle kind =
-    case kind of
-        LeafyTree ->
-            { colors = [ ldrawColor 2, ldrawColor 10, ldrawColor 2, ldrawColor 70 ], count = 10, scale = 1.0 }
-
-        PineTree ->
-            { colors = [ ldrawColor 288, ldrawColor 288, ldrawColor 70 ], count = 9, scale = 1.0 }
-
-        PalmTree ->
-            { colors = [ ldrawColor 70, ldrawColor 2, ldrawColor 19 ], count = 9, scale = 1.0 }
-
-        Bush ->
-            { colors = [ ldrawColor 2, ldrawColor 10, ldrawColor 14 ], count = 6, scale = 0.75 }
-
-        FenceSection ->
-            { colors = [ ldrawColor 15, ldrawColor 15, ldrawColor 70 ], count = 6, scale = 0.8 }
-
-        Rock ->
-            { colors = [ ldrawColor 71, ldrawColor 72 ], count = 7, scale = 1.0 }
-
-        Signpost ->
-            { colors = [ ldrawColor 14, ldrawColor 70, ldrawColor 4 ], count = 4, scale = 0.7 }
-
-        HayBale ->
-            { colors = [ ldrawColor 19, ldrawColor 19, ldrawColor 28 ], count = 6, scale = 1.0 }
-
-        Cottage ->
-            { colors = [ ldrawColor 15, ldrawColor 15, ldrawColor 4, ldrawColor 4, ldrawColor 1 ], count = 14, scale = 1.3 }
-
-        Barn ->
-            { colors = [ ldrawColor 320, ldrawColor 320, ldrawColor 72, ldrawColor 15 ], count = 14, scale = 1.3 }
-
-        Crate ->
-            { colors = [ ldrawColor 70, ldrawColor 28, ldrawColor 70 ], count = 7, scale = 0.85 }
-
-        Barrel ->
-            { colors = [ ldrawColor 1, ldrawColor 1, ldrawColor 71 ], count = 6, scale = 0.8 }
-
-        GardenGnome ->
-            { colors = [ ldrawColor 4, ldrawColor 1, ldrawColor 15, ldrawColor 78 ], count = 4, scale = 0.5 }
-
-        BrickWall ->
-            { colors = [ ldrawColor 4, ldrawColor 320, ldrawColor 4, ldrawColor 71 ], count = 12, scale = 0.9 }
-
-        BrickPallet ->
-            { colors = [ ldrawColor 4, ldrawColor 14, ldrawColor 1, ldrawColor 70 ], count = 10, scale = 0.9 }
-
-        TileStack ->
-            { colors = [ ldrawColor 71, ldrawColor 72, ldrawColor 15, ldrawColor 14 ], count = 8, scale = 0.7 }
-
-        BrickGate ->
-            { colors = [ ldrawColor 15, ldrawColor 15, ldrawColor 4, ldrawColor 14 ], count = 9, scale = 0.85 }
-
-        SlopeBlock ->
-            { colors = [ ldrawColor 14, ldrawColor 0, ldrawColor 14, ldrawColor 72 ], count = 10, scale = 0.85 }
-
-        CountdownBoard ->
-            { colors = [ ldrawColor 15, ldrawColor 4, ldrawColor 71 ], count = 6, scale = 0.7 }
-
-        Chalet ->
-            { colors = [ ldrawColor 70, ldrawColor 320, ldrawColor 72 ], count = 12, scale = 0.9 }
-
-        PitGarage ->
-            { colors = [ ldrawColor 71, ldrawColor 1, ldrawColor 0 ], count = 10, scale = 0.85 }
 
 
 

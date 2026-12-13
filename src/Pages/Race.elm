@@ -1,4 +1,4 @@
-module Pages.Race exposing (SplitScreenData, RaceGraphics, view, graphicsEvents, viewGraphicsNotice)
+module Pages.Race exposing (SplitScreenData, RaceGraphics, view, viewWithQuality, graphicsEvents, viewGraphicsNotice)
 
 {-| Live downhill 3D racing viewport composition (`RacePage`).
 Supports single-player full-bleed racing, dual-player local split-screen driving
@@ -11,7 +11,7 @@ its canvases carry `graphicsEvents` and are keyed by the canvas generation,
 and `viewGraphicsNotice` says the graphics are being restored, or offers the
 way back once they cannot be.
 
-@docs SplitScreenData, RaceGraphics, view, graphicsEvents, viewGraphicsNotice
+@docs SplitScreenData, RaceGraphics, view, viewWithQuality, graphicsEvents, viewGraphicsNotice
 
 -}
 
@@ -21,6 +21,7 @@ import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.Grid as Grid
 import Game.Multiplayer as Multiplayer exposing (RemotePlayer, Role(..), RoomState, RoomStatus(..))
 import Game.MultiplayerUI as MultiplayerUI
+import Game.Quality exposing (QualityTier(..))
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes as Attr
@@ -29,12 +30,13 @@ import Html.Keyed as Keyed
 import I18n exposing (Language)
 import Math.Vector3 as Vec3 exposing (vec3)
 import Racer.Analyze exposing (CarMeshBundle)
+import Racer.Debris exposing (DebrisPiece)
 import Racer.HUD as HUD exposing (HudActions, HudViewData)
 import Racer.I18n as RI18n
 import Racer.Render as Render exposing (RenderCarSlot)
 import Racer.Scenery exposing (Props)
 import Racer.TerrainMesh exposing (TrackRenderBundle)
-import Racer.TerrainShader exposing (DebrisPiece, TerrainVertex)
+import Racer.TerrainShader exposing (TerrainVertex)
 import Racer.Track as Track
 import Racer.Types exposing (CameraMode(..), GeneratedTrack, PhysicsState, SurfaceType(..), VehicleSpec)
 import Render.Camera as Camera exposing (Camera)
@@ -144,18 +146,44 @@ view :
     -> RaceGraphics msg
     -> Html msg
 view bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions maybeSplit maybeMulti multiActions graphics =
+    viewWithQuality { quality = High, renderScale = 1.0 } bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions maybeSplit maybeMulti multiActions graphics
+
+
+{-| Render the active race page with adaptive `Render.QualityOptions`.
+-}
+viewWithQuality :
+    Render.QualityOptions
+    -> TrackRenderBundle
+    -> GeneratedTrack
+    -> VehicleSpec
+    -> CarMeshBundle
+    -> Props
+    -> WebGL.Mesh TerrainVertex
+    -> PhysicsState
+    -> List DebrisPiece
+    -> Camera
+    -> Int
+    -> Int
+    -> HudViewData
+    -> HudActions msg
+    -> Maybe SplitScreenData
+    -> Maybe RoomState
+    -> MultiplayerActions msg
+    -> RaceGraphics msg
+    -> Html msg
+viewWithQuality qualityOpts bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions maybeSplit maybeMulti multiActions graphics =
     div [ Attr.class "is-racing relative w-full h-full overflow-hidden" ]
         [ case maybeMulti of
             Just room ->
-                viewRoomRace bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions graphics
+                viewRoomRace qualityOpts bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions graphics
 
             Nothing ->
                 case maybeSplit of
                     Nothing ->
-                        viewSinglePlayer bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions graphics
+                        viewSinglePlayer qualityOpts bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions graphics
 
                     Just p2 ->
-                        viewTwoPlayerSplitScreen bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions p2 graphics
+                        viewTwoPlayerSplitScreen qualityOpts bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions p2 graphics
         ]
 
 
@@ -187,7 +215,8 @@ the screen, with the same camera, size and aspect as a single-player race, and
 every other racer is a car in it.
 -}
 viewRoomRace :
-    TrackRenderBundle
+    Render.QualityOptions
+    -> TrackRenderBundle
     -> GeneratedTrack
     -> VehicleSpec
     -> CarMeshBundle
@@ -204,7 +233,7 @@ viewRoomRace :
     -> MultiplayerActions msg
     -> RaceGraphics msg
     -> Html msg
-viewRoomRace bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions graphics =
+viewRoomRace qualityOpts bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions room multiActions graphics =
     let
         localCar =
             { spec = spec
@@ -280,7 +309,7 @@ viewRoomRace bundle track spec meshes props shadowMesh physics debris camera wid
         [ Tw.classes [ Tw.relative, Tw.w_screen, Tw.h_screen, Tw.overflow_hidden ]
         , Attr.style "background" Brand.legoBlack
         ]
-        [ ( graphics.key, Render.renderRaceViewportMulti bundle track allCars props shadowMesh debris hudData.elapsedTime camera width height graphics.canvasAttrs )
+        [ ( graphics.key, Render.renderRaceViewportMultiWithQuality qualityOpts bundle track allCars props shadowMesh debris hudData.elapsedTime camera width height graphics.canvasAttrs )
         , ( "hud"
           , if portrait then
                 -- Portrait is too narrow for floating badges beside the timer and
@@ -469,7 +498,8 @@ racerBadge room p =
 
 
 viewSinglePlayer :
-    TrackRenderBundle
+    Render.QualityOptions
+    -> TrackRenderBundle
     -> GeneratedTrack
     -> VehicleSpec
     -> CarMeshBundle
@@ -484,18 +514,19 @@ viewSinglePlayer :
     -> HudActions msg
     -> RaceGraphics msg
     -> Html msg
-viewSinglePlayer bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions graphics =
+viewSinglePlayer qualityOpts bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions graphics =
     Keyed.node "div"
         [ Tw.classes [ Tw.relative, Tw.w_screen, Tw.h_screen, Tw.overflow_hidden ]
         , Attr.style "background" Brand.legoBlack
         ]
-        [ ( graphics.key, Render.renderRaceViewport bundle track spec meshes props shadowMesh physics debris hudData.elapsedTime camera width height graphics.canvasAttrs )
+        [ ( graphics.key, Render.renderRaceViewportMultiWithQuality qualityOpts bundle track [ { spec = spec, meshes = meshes, physics = physics } ] props shadowMesh debris hudData.elapsedTime camera width height graphics.canvasAttrs )
         , ( "hud", HUD.viewHudOverlay hudData hudActions )
         ]
 
 
 viewTwoPlayerSplitScreen :
-    TrackRenderBundle
+    Render.QualityOptions
+    -> TrackRenderBundle
     -> GeneratedTrack
     -> VehicleSpec
     -> CarMeshBundle
@@ -511,7 +542,7 @@ viewTwoPlayerSplitScreen :
     -> SplitScreenData
     -> RaceGraphics msg
     -> Html msg
-viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics debris p1Camera width height p1HudData hudActions p2 graphics =
+viewTwoPlayerSplitScreen qualityOpts bundle track p1Spec p1Meshes props shadowMesh p1Physics debris p1Camera width height p1HudData hudActions p2 graphics =
     let
         isWide =
             width >= height
@@ -616,7 +647,7 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
                 )
             , Attr.style "border-color" Brand.legoYellow
             ]
-            (( graphics.key, Render.renderRaceViewportMulti bundle track bothCars props shadowMesh debris p1HudData.elapsedTime p1Camera p1W p1H graphics.canvasAttrs )
+            (( graphics.key, Render.renderRaceViewportMultiWithQuality qualityOpts bundle track bothCars props shadowMesh debris p1HudData.elapsedTime p1Camera p1W p1H graphics.canvasAttrs )
                 :: viewHalf p1HudData "PLAYER 1" "#38bdf8" "WASD"
             )
 
@@ -632,7 +663,7 @@ viewTwoPlayerSplitScreen bundle track p1Spec p1Meshes props shadowMesh p1Physics
                        )
                 )
             ]
-            (( graphics.key, Render.renderRaceViewportMulti bundle track p2FirstCars props shadowMesh debris p1HudData.elapsedTime p2.p2Camera p2W p2H graphics.canvasAttrs )
+            (( graphics.key, Render.renderRaceViewportMultiWithQuality qualityOpts bundle track p2FirstCars props shadowMesh debris p1HudData.elapsedTime p2.p2Camera p2W p2H graphics.canvasAttrs )
                 :: viewHalf p2.p2HudData "PLAYER 2" "#f43f5e" "ARROWS"
             )
         ]

@@ -29,6 +29,7 @@ import Game.BrickProps as BrickProps
 import Game.MapParams as Map exposing (MapParams)
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
+import Racer.Debris as Debris
 import Racer.World as World
 import Render.Camera as Camera exposing (Camera)
 import WebGL
@@ -49,23 +50,11 @@ type alias TerrainVertex =
     }
 
 
-{-| Ballistic brick particle knocked off the racer or out of smashed scenery.
-
-`groundS` is the track arc length near which the piece lands on the terrain
-(a negative value means it never lands and just falls).
-
+{-| Ballistic brick particle knocked off the racer or out of smashed scenery
+(re-exported from `Racer.Debris`).
 -}
 type alias DebrisPiece =
-    { position : Vec3
-    , velocity : Vec3
-    , rotation : Float
-    , spinRate : Float
-    , size : Vec3
-    , color : Vec3
-    , age : Float
-    , lifetime : Float
-    , groundS : Float
-    }
+    Debris.DebrisPiece
 
 
 {-| Biome sky/fog/sun palette parameters per track.

@@ -1,0 +1,94 @@
+{
+  "soundfont": "FluidR3_GM2-2.sf2 (Frank Wen, MIT; nixpkgs soundfont-fluid)",
+  "music-racer-sprint": {
+    "song": "Original downhill derby theme \u2014 Sprint (Brick Racer)",
+    "key": "G major",
+    "meter": "4/4",
+    "bpm": 144,
+    "bars": 32,
+    "samples": 2352000,
+    "seconds": 53.3333,
+    "beats": 128.0,
+    "stem_rms_dbfs": {
+      "banjo": -32.8,
+      "bass": -23.7,
+      "brass": -27.4,
+      "chords": -32.1,
+      "drums": -26.3,
+      "lead": -21.0
+    },
+    "limiter_max_gain_reduction_db": -1.31,
+    "rms_dbfs": -17.51,
+    "peak_dbfs": -1.8
+  },
+  "music-racer-alpine": {
+    "song": "Original alpine soapbox race theme \u2014 Alpine (Brick Racer)",
+    "key": "D major",
+    "meter": "4/4",
+    "bpm": 136,
+    "bars": 32,
+    "samples": 2490353,
+    "seconds": 56.4706,
+    "beats": 128.0,
+    "stem_rms_dbfs": {
+      "bass": -23.3,
+      "brass": -29.5,
+      "chords": -31.1,
+      "drums": -29.3,
+      "lead": -19.9
+    },
+    "limiter_max_gain_reduction_db": -0.99,
+    "rms_dbfs": -17.5,
+    "peak_dbfs": -1.8
+  },
+  "sfx-countdown": {
+    "seconds": 0.42,
+    "rms_dbfs": -18.08,
+    "peak_dbfs": -3.0
+  },
+  "sfx-go": {
+    "seconds": 0.85,
+    "rms_dbfs": -20.4,
+    "peak_dbfs": -2.5
+  },
+  "sfx-checkpoint": {
+    "seconds": 0.72,
+    "rms_dbfs": -18.07,
+    "peak_dbfs": -3.0
+  },
+  "sfx-finish": {
+    "seconds": 1.15,
+    "rms_dbfs": -20.98,
+    "peak_dbfs": -3.0
+  },
+  "sfx-fanfare": {
+    "seconds": 2.45,
+    "rms_dbfs": -18.85,
+    "peak_dbfs": -2.5
+  },
+  "sfx-landing": {
+    "seconds": 0.42,
+    "rms_dbfs": -16.3,
+    "peak_dbfs": -3.0
+  },
+  "sfx-pop": {
+    "seconds": 0.24,
+    "rms_dbfs": -25.27,
+    "peak_dbfs": -3.0
+  },
+  "sfx-smash": {
+    "seconds": 0.82,
+    "rms_dbfs": -18.67,
+    "peak_dbfs": -2.5
+  },
+  "sfx-impact": {
+    "seconds": 0.44,
+    "rms_dbfs": -19.65,
+    "peak_dbfs": -3.0
+  },
+  "sfx-click": {
+    "seconds": 0.09,
+    "rms_dbfs": -23.0,
+    "peak_dbfs": -4.0
+  }
+}

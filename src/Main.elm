@@ -17,12 +17,14 @@ import Browser.Events
 import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import Game.BuildHistory as BuildHistory exposing (History)
+import Game.FrameGuard as FrameGuard exposing (FrameGuard)
 import Game.Gamepad as Gamepad
 import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
 import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState, RoomStatus(..))
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
+import Game.Quality as Quality exposing (QualityTier(..))
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h1, span, text)
 import Html.Attributes as Attr
@@ -46,6 +48,7 @@ import Racer.Audio as Audio
 import Racer.Camera as RacerCamera
 import Racer.Course as Course
 import Racer.CoursePreview as CoursePreview exposing (CoursePreview)
+import Racer.Debris as Debris exposing (DebrisPiece)
 import Racer.Editor as Editor
 import Racer.GamepadControl as GamepadControl
 import Racer.HUD as HUD exposing (HudAlert)
@@ -56,10 +59,10 @@ import Racer.Leaderboard as Leaderboard exposing (Leaderboard)
 import Racer.Physics as Physics
 import Racer.Render as Render
 import Racer.Room as RacerRoom
-import Racer.SafeMode as SafeMode
 import Racer.Scenery as Scenery
+import Racer.SceneryParts as SceneryParts exposing (ShatterPlan(..))
 import Racer.TerrainMesh as TerrainMesh exposing (TrackRenderBundle)
-import Racer.TerrainShader as TerrainShader exposing (DebrisPiece, TerrainVertex)
+import Racer.TerrainShader as TerrainShader exposing (TerrainVertex)
 import Racer.TiltPitch as TiltPitch
 import Racer.TouchBrake as TouchBrake
 import Racer.Track as Track
@@ -77,7 +80,6 @@ import Racer.Types
         , TrackObstacle
         , VehicleSpec
         )
-import Random
 import Render.Camera as Camera exposing (Camera)
 import Set exposing (Set)
 import Studio.PartIndex as PartIndex
@@ -309,6 +311,9 @@ type alias Model =
     , playerTwoCar : Maybe PlayerTwoCar
     , page : Page
     , safeMode : Bool
+    , quality : Maybe QualityTier
+    , frameGuard : FrameGuard
+    , frameMonitor : Quality.FrameMonitor
     }
 
 
@@ -376,6 +381,8 @@ type Msg
     | FileContentReceived String
     | BuildHistoryLoaded String
     | SafeModeChanged Bool
+    | QualityLoaded String
+    | QualityStepDown String
     | FileLoadError String
     | HashChanged String
     | RequestFileUpload
@@ -594,6 +601,9 @@ init flags =
                 , playerTwoCar = Nothing
                 , page = SetupPage (initGarageState initPreset lang)
                 , safeMode = False
+                , quality = Nothing
+                , frameGuard = FrameGuard.init
+                , frameMonitor = Quality.initMonitor
                 }
 
         startupCmds =
@@ -1011,15 +1021,16 @@ updateRace msg model =
                         else
                             let
                                 nextP2 =
-                                    model.playerTwoCar
-                                        |> Maybe.map
-                                            (\_ ->
-                                                { title = currentGarage.title
-                                                , document = currentGarage.document
-                                                , vehicle = currentGarage.vehicle
-                                                , meshes = currentGarage.meshes
-                                                }
-                                            )
+                                    if currentGarage.document /= p1.document || currentGarage.title /= p1.title then
+                                        Just
+                                            { title = currentGarage.title
+                                            , document = currentGarage.document
+                                            , vehicle = currentGarage.vehicle
+                                            , meshes = currentGarage.meshes
+                                            }
+
+                                    else
+                                        Nothing
 
                                 p1 =
                                     model.playerOneCar
@@ -1148,10 +1159,10 @@ updateRace msg model =
                     case model.page of
                         RacePage race ->
                             let
-                                ( updatedRace, eventCmds ) =
+                                ( updatedRace, updatedProps, eventCmds ) =
                                     applyRoomEvents model room { race | multiplayer = Just room }
                             in
-                            ( { model | page = RacePage updatedRace, multiplayer = Just room }, Cmd.batch eventCmds )
+                            ( { model | page = RacePage updatedRace, props = updatedProps, multiplayer = Just room }, Cmd.batch eventCmds )
 
                         SetupPage garage ->
                             let
@@ -1281,7 +1292,57 @@ updateRace msg model =
                     ( model, Cmd.none )
 
         SafeModeChanged on ->
-            ( { model | safeMode = on }, Cmd.none )
+            let
+                nextModel =
+                    { model | safeMode = on }
+
+                tier =
+                    effectiveQuality nextModel
+            in
+            ( { nextModel
+                | quality = Just tier
+                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) nextModel.frameGuard
+              }
+            , Cmd.none
+            )
+
+        QualityLoaded raw ->
+            let
+                detected =
+                    Quality.fromString raw
+
+                tier =
+                    Quality.initialTier
+                        { safeMode = model.safeMode
+                        , isMobile = model.showTouchControls
+                        , detected = detected
+                        }
+            in
+            ( { model
+                | quality = Just tier
+                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
+              }
+            , Cmd.none
+            )
+
+        QualityStepDown _ ->
+            let
+                current =
+                    effectiveQuality model
+
+                nextTier =
+                    Quality.stepDown current
+            in
+            if nextTier == current then
+                ( model, Cmd.none )
+
+            else
+                ( { model
+                    | quality = Just nextTier
+                    , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) model.frameGuard
+                  }
+                , GamePorts.qualityTierChanged (Quality.toString nextTier)
+                )
 
         BuildHistoryLoaded json ->
             let
@@ -1726,15 +1787,16 @@ updateRace msg model =
                                 updatedModel =
                                     { model
                                         | playerTwoCar =
-                                            model.playerTwoCar
-                                                |> Maybe.map
-                                                    (\_ ->
-                                                        { title = garage.title
-                                                        , document = garage.document
-                                                        , vehicle = garage.vehicle
-                                                        , meshes = garage.meshes
-                                                        }
-                                                    )
+                                            if garage.document /= p1.document || garage.title /= p1.title then
+                                                Just
+                                                    { title = garage.title
+                                                    , document = garage.document
+                                                    , vehicle = garage.vehicle
+                                                    , meshes = garage.meshes
+                                                    }
+
+                                            else
+                                                Nothing
                                     }
                             in
                             startRaceFromDoc p1.title p1.document p1.vehicle p1.meshes updatedModel
@@ -1951,12 +2013,14 @@ updateRace msg model =
                 RacePage race ->
                     ( { model
                         | page = RacePage { race | graphics = GraphicsLoss.lost race.graphics }
+                        , quality = Just Low
+                        , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling Low) model.frameGuard
                         , pressedKeys = Set.empty
                         , touch = emptyTouch
                         , gamepad1 = Gamepad.release model.gamepad1
                         , gamepad2 = Gamepad.release model.gamepad2
                       }
-                    , silenceAudioCmd
+                    , Cmd.batch [ silenceAudioCmd, GamePorts.qualityTierChanged (Quality.toString Low) ]
                     )
 
                 _ ->
@@ -2247,6 +2311,15 @@ handleGamepadUpdate raw model =
                         if edges.l3 then
                             update ToggleAudioMute m1
 
+                        else if edges.r3 && not race.graphics.lost then
+                            ( { m1
+                                | page =
+                                    RacePage
+                                        { race | cameraMode = RacerCamera.cycleMode race.cameraMode }
+                              }
+                            , Cmd.none
+                            )
+
                         else
                             let
                                 stopped =
@@ -2422,7 +2495,16 @@ handleGamepadUpdate raw model =
                             handleCelebrationGamepad race celeb edges2 m2
 
                     _ ->
-                        if edges2.y && race.player2 /= Nothing && not race.graphics.lost then
+                        if edges2.r3 && race.player2 /= Nothing && not race.graphics.lost then
+                            ( { m2
+                                | page =
+                                    RacePage
+                                        { race | cameraMode = RacerCamera.cycleMode race.cameraMode }
+                              }
+                            , Cmd.none
+                            )
+
+                        else if edges2.y && race.player2 /= Nothing && not race.graphics.lost then
                             update RespawnCheckpointP2 m2
 
                         else
@@ -2445,7 +2527,11 @@ stepFrame deltaMs model =
         SetupPage garage ->
             let
                 pad =
-                    Gamepad.state model.gamepad1
+                    if model.activeSlot == Garage.SlotPlayer2 && Gamepad.isConnected model.gamepad2 then
+                        Gamepad.state model.gamepad2
+
+                    else
+                        Gamepad.state model.gamepad1
 
                 baseCam =
                     RacerCamera.updateGarageCamera dt garage.camera
@@ -2492,8 +2578,45 @@ stepFrame deltaMs model =
 
         RacePage race ->
             let
+                nextGuard =
+                    FrameGuard.record deltaMs model.frameGuard
+
+                renderScale =
+                    toFloat (FrameGuard.scaled nextGuard 1000) / 1000
+
+                ( nextMonitor, shouldStepDown ) =
+                    Quality.recordFrame deltaMs renderScale model.frameMonitor
+
+                currentTier =
+                    effectiveQuality model
+
+                nextTier =
+                    if shouldStepDown then
+                        Quality.stepDown currentTier
+
+                    else
+                        currentTier
+
+                ( qualityModel, qualityCmd ) =
+                    if shouldStepDown && nextTier /= currentTier then
+                        ( { model
+                            | quality = Just nextTier
+                            , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) nextGuard
+                            , frameMonitor = nextMonitor
+                          }
+                        , GamePorts.qualityTierChanged (Quality.toString nextTier)
+                        )
+
+                    else
+                        ( { model
+                            | frameGuard = nextGuard
+                            , frameMonitor = nextMonitor
+                          }
+                        , Cmd.none
+                        )
+
                 ( nextModel, raceCmd ) =
-                    stepRaceFrame dt race model
+                    stepRaceFrame dt race qualityModel
 
                 telemetryCmd =
                     case race.multiplayer of
@@ -2527,7 +2650,7 @@ stepFrame deltaMs model =
                         Nothing ->
                             Cmd.none
             in
-            applyRoomContacts dt ( nextModel, Cmd.batch [ raceCmd, telemetryCmd ] )
+            applyRoomContacts dt ( nextModel, Cmd.batch [ raceCmd, telemetryCmd, qualityCmd ] )
                 |> sendRoomEvents
 
         _ ->
@@ -2594,10 +2717,10 @@ applyRoomContacts dt ( model, cmd ) =
             case race.multiplayer of
                 Just room ->
                     let
-                        ( contacted, cmds ) =
+                        ( contacted, nextProps, cmds ) =
                             roomContacts dt room model race
                     in
-                    ( { model | page = RacePage contacted }, Cmd.batch (cmd :: cmds) )
+                    ( { model | page = RacePage contacted, props = nextProps }, Cmd.batch (cmd :: cmds) )
 
                 Nothing ->
                     ( model, cmd )
@@ -2606,7 +2729,7 @@ applyRoomContacts dt ( model, cmd ) =
             ( model, cmd )
 
 
-roomContacts : Float -> RoomState -> Model -> RaceState -> ( RaceState, List (Cmd Msg) )
+roomContacts : Float -> RoomState -> Model -> RaceState -> ( RaceState, Scenery.Props, List (Cmd Msg) )
 roomContacts dt room model race =
     let
         others =
@@ -2631,17 +2754,17 @@ roomContacts dt room model race =
                             (telemetryCar p)
                     )
 
-        ( smashed, smashCmds ) =
-            List.foldl (roomSmash race.physics.position) ( race, [] ) smashes
+        ( smashed, propsAfterSmash, smashCmds ) =
+            List.foldl (roomSmash model.safeMode model.partCache race.physics.position) ( race, model.props, [] ) smashes
 
         cooled =
             { smashed | roomHitCooldown = max 0.0 (smashed.roomHitCooldown - dt) }
     in
     if cooled.subPhase == ActiveDriving then
-        List.foldl (bumpRoomCar lookOf) ( cooled, smashCmds ) (List.filter (\p -> not p.finished) others)
+        List.foldl (bumpRoomCar model.safeMode model.partCache lookOf) ( cooled, propsAfterSmash, smashCmds ) (List.filter (\p -> not p.finished) others)
 
     else
-        ( cooled, smashCmds )
+        ( cooled, propsAfterSmash, smashCmds )
 
 
 {-| Another racer's smash, seen on this page: the piece goes and its bricks
@@ -2649,20 +2772,23 @@ fly, with a pop that fades with distance from this car. No banner or camera
 shake: those are for the racer who hit it.
 -}
 roomSmash :
-    Vec3
+    Bool
+    -> PartCache
+    -> Vec3
     -> PhysicsEvent
-    -> ( RaceState, List (Cmd Msg) )
-    -> ( RaceState, List (Cmd Msg) )
-roomSmash listener ev ( race, cmds ) =
+    -> ( RaceState, Scenery.Props, List (Cmd Msg) )
+    -> ( RaceState, Scenery.Props, List (Cmd Msg) )
+roomSmash safeMode cache listener ev ( race, props, cmds ) =
     case ev of
         ScenerySmashed smash ->
-            case shatterScenery smash race of
-                Just ( shattered, at ) ->
+            case shatterScenery safeMode cache props smash race of
+                Just ( shattered, nextProps, at ) ->
                     let
                         loudness =
                             clamp 0.0 1.0 (1.0 - Vec3.distance listener at / 40.0)
                     in
                     ( shattered
+                    , nextProps
                     , if loudness > 0.05 then
                         Ports.playSfx { kind = "smash", intensity = loudness * clamp 0.3 1.0 (smash.impactSpeed / 14.0) } :: cmds
 
@@ -2671,10 +2797,10 @@ roomSmash listener ev ( race, cmds ) =
                     )
 
                 Nothing ->
-                    ( race, cmds )
+                    ( race, props, cmds )
 
         _ ->
-            ( race, cmds )
+            ( race, props, cmds )
 
 
 {-| This car running into another racer's car, as last seen in the room: this
@@ -2683,11 +2809,13 @@ short cooldown keeps one bump from counting again while the other car's next
 telemetry is still on its way.
 -}
 bumpRoomCar :
-    (String -> Maybe { spec : VehicleSpec, meshes : CarMeshBundle })
+    Bool
+    -> PartCache
+    -> (String -> Maybe { spec : VehicleSpec, meshes : CarMeshBundle })
     -> Multiplayer.RemotePlayer
-    -> ( RaceState, List (Cmd Msg) )
-    -> ( RaceState, List (Cmd Msg) )
-bumpRoomCar lookOf p ( race, cmds ) =
+    -> ( RaceState, Scenery.Props, List (Cmd Msg) )
+    -> ( RaceState, Scenery.Props, List (Cmd Msg) )
+bumpRoomCar safeMode cache lookOf p ( race, props, cmds ) =
     let
         local =
             race.physics
@@ -2720,32 +2848,33 @@ bumpRoomCar lookOf p ( race, cmds ) =
         in
         if res.impactSpeed > 1.8 then
             let
-                palette =
-                    race.meshes.debrisColors
-                        ++ (lookOf p.vehicleId |> Maybe.map (\look -> look.meshes.debrisColors) |> Maybe.withDefault [])
+                bundles =
+                    race.meshes
+                        :: (lookOf p.vehicleId |> Maybe.map (\look -> [ look.meshes ]) |> Maybe.withDefault [])
 
-                ( pieces, nextSeed ) =
-                    spawnDebrisBurst race.debrisSeed midPos res.p1.progressS palette
+                ( pieces, nextSeed, nextProps ) =
+                    spawnCarBumpBurst cache props race.debrisSeed midPos res.p1.progressS bundles
             in
             ( { told
                 | physics = res.p1
-                , debris = List.take maxDebrisPieces (pieces ++ race.debris)
+                , debris = List.take (maxDebrisPiecesFor safeMode) (pieces ++ race.debris)
                 , debrisSeed = nextSeed
                 , shake = min 1.0 (race.shake + 0.5)
                 , roomHitCooldown = roomHitCooldownSeconds
               }
+            , nextProps
             , Ports.playSfx { kind = "smash", intensity = clamp 0.4 1.0 (res.impactSpeed / 8.0) } :: cmds
             )
 
         else
-            ( { told | physics = res.p1, roomHitCooldown = roomHitCooldownSeconds }, cmds )
+            ( { told | physics = res.p1, roomHitCooldown = roomHitCooldownSeconds }, props, cmds )
 
     else if res.collided then
         -- Still cooling down from the last bump: only keep the cars apart.
-        ( { race | physics = { local | position = res.p1.position } }, cmds )
+        ( { race | physics = { local | position = res.p1.position } }, props, cmds )
 
     else
-        ( { race | physics = res.p1 }, cmds )
+        ( { race | physics = res.p1 }, props, cmds )
 
 
 {-| Seconds after a bump with another room car before the next one counts.
@@ -2884,29 +3013,30 @@ The runtime hands each event over once.
   - A bump between two other cars scatters their bricks here too.
 
 -}
-applyRoomEvents : Model -> RoomState -> RaceState -> ( RaceState, List (Cmd Msg) )
+applyRoomEvents : Model -> RoomState -> RaceState -> ( RaceState, Scenery.Props, List (Cmd Msg) )
 applyRoomEvents model room race =
     let
         lookOf =
             remoteCarLook model
 
-        colorsOfSlot slot =
+        bundlesOfSlot slot =
             room.players
                 |> List.filter (\p -> p.slot == slot)
                 |> List.head
                 |> Maybe.andThen (\p -> lookOf p.vehicleId)
-                |> Maybe.map (\look -> look.meshes.debrisColors)
+                |> Maybe.map (\look -> [ look.meshes ])
                 |> Maybe.withDefault []
 
-        burst at palette impactSpeed ( r, cmds ) =
+        burst at bundles impactSpeed ( r, props, cmds ) =
             let
-                ( pieces, nextSeed ) =
-                    spawnDebrisBurst r.debrisSeed at r.physics.progressS palette
+                ( pieces, nextSeed, nextProps ) =
+                    spawnCarBumpBurst model.partCache props r.debrisSeed at r.physics.progressS bundles
 
                 loudness =
                     clamp 0.0 1.0 (1.0 - Vec3.distance r.physics.position at / 40.0)
             in
-            ( { r | debris = List.take maxDebrisPieces (pieces ++ r.debris), debrisSeed = nextSeed }
+            ( { r | debris = List.take (maxDebrisPiecesFor model.safeMode) (pieces ++ r.debris), debrisSeed = nextSeed }
+            , nextProps
             , if loudness > 0.05 then
                 Ports.playSfx { kind = "smash", intensity = loudness * clamp 0.4 1.0 (impactSpeed / 8.0) } :: cmds
 
@@ -2914,10 +3044,10 @@ applyRoomEvents model room race =
                 cmds
             )
 
-        apply ev ( r, cmds ) =
+        apply ev ( r, props, cmds ) =
             case roomCollisionOf ev of
                 Just (RoomSmash smash) ->
-                    roomSmash r.physics.position (ScenerySmashed smash) ( r, cmds )
+                    roomSmash model.safeMode model.partCache r.physics.position (ScenerySmashed smash) ( r, props, cmds )
 
                 Just (RoomBump bump) ->
                     if bump.target == room.mySlot then
@@ -2942,29 +3072,43 @@ applyRoomEvents model room race =
                                     }
                             in
                             if bump.damage > 0.0 then
-                                burst ev.position (r.meshes.debrisColors ++ colorsOfSlot ev.slot) bump.impactSpeed ( { pushed | shake = min 1.0 (r.shake + 0.5) }, cmds )
+                                burst ev.position (r.meshes :: bundlesOfSlot ev.slot) bump.impactSpeed ( { pushed | shake = min 1.0 (r.shake + 0.5) }, props, cmds )
 
                             else
-                                ( pushed, cmds )
+                                ( pushed, props, cmds )
 
                         else
-                            ( r, cmds )
+                            ( r, props, cmds )
 
                     else if bump.damage > 0.0 then
-                        burst ev.position (colorsOfSlot ev.slot ++ colorsOfSlot bump.target) bump.impactSpeed ( r, cmds )
+                        burst ev.position (bundlesOfSlot ev.slot ++ bundlesOfSlot bump.target) bump.impactSpeed ( r, props, cmds )
 
                     else
-                        ( r, cmds )
+                        ( r, props, cmds )
 
                 Nothing ->
-                    ( r, cmds )
+                    ( r, props, cmds )
     in
-    List.foldl apply ( race, [] ) room.events
+    List.foldl apply ( race, model.props, [] ) room.events
 
 
 stepRaceFrame : Float -> RaceState -> Model -> ( Model, Cmd Msg )
 stepRaceFrame dt race model =
     let
+        stick1 =
+            let
+                s =
+                    Gamepad.state model.gamepad1
+            in
+            { rightX = s.rightX, rightY = s.rightY }
+
+        stick2 =
+            let
+                s =
+                    Gamepad.state model.gamepad2
+            in
+            { rightX = s.rightX, rightY = s.rightY }
+
         nextSplitFlash =
             race.splitFlash
                 |> Maybe.andThen
@@ -2996,7 +3140,7 @@ stepRaceFrame dt race model =
                     )
 
         steppedDebris =
-            stepDebrisParticles dt race.track race.debris
+            Debris.step dt race.track race.debris
 
         decayedShake =
             race.shake * max 0.0 (1.0 - dt * 5.0)
@@ -3008,7 +3152,7 @@ stepRaceFrame dt race model =
                     rem - dt
 
                 nextCam =
-                    RacerCamera.updateRaceCamera dt race.cameraMode race.physics race.vehicle race.camera
+                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 race.physics race.vehicle race.camera
 
                 curInt =
                     max 0 (ceiling nextRem)
@@ -3036,7 +3180,7 @@ stepRaceFrame dt race model =
                             (\p2 ->
                                 let
                                     p2Cam =
-                                        RacerCamera.updateRaceCamera dt race.cameraMode p2.physics p2.vehicle p2.camera
+                                        RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 p2.physics p2.vehicle p2.camera
                                 in
                                 { p2
                                     | subPhase = nextSubPhase
@@ -3066,7 +3210,7 @@ stepRaceFrame dt race model =
                     rem - dt
 
                 nextCam =
-                    RacerCamera.updateRaceCamera dt race.cameraMode race.physics race.vehicle race.camera
+                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 race.physics race.vehicle race.camera
             in
             if nextRem <= 0.0 then
                 let
@@ -3132,7 +3276,7 @@ stepRaceFrame dt race model =
                     }
 
                 nextCam =
-                    RacerCamera.updateRaceCamera dt race.cameraMode nextP1Phys race.vehicle race.camera
+                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 nextP1Phys race.vehicle race.camera
 
                 ( extraDebris, nextSeed ) =
                     if nextTimer < 2.5 && modBy 8 (round (nextTimer * 60.0)) == 0 then
@@ -3161,7 +3305,7 @@ stepRaceFrame dt race model =
                                     }
 
                                 p2Cam =
-                                    RacerCamera.updateRaceCamera dt race.cameraMode nextP2Phys p2.vehicle p2.camera
+                                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 nextP2Phys p2.vehicle p2.camera
                             in
                             Just { p2 | physics = nextP2Phys, camera = p2Cam }
 
@@ -3174,7 +3318,7 @@ stepRaceFrame dt race model =
                         , physics = nextP1Phys
                         , camera = nextCam
                         , player2 = nextP2
-                        , debris = List.take maxDebrisPieces (extraDebris ++ steppedDebris)
+                        , debris = List.take (maxDebrisPiecesFor model.safeMode) (extraDebris ++ steppedDebris)
                         , debrisSeed = nextSeed
                     }
             in
@@ -3212,7 +3356,7 @@ stepRaceFrame dt race model =
                     max race.topSpeedKmh instSpeedKmh
 
                 nextCam =
-                    RacerCamera.updateRaceCamera dt race.cameraMode nextPhysics race.vehicle race.camera
+                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 nextPhysics race.vehicle race.camera
 
                 ( nextP2, p2Sfx, p2Smashes ) =
                     case race.player2 of
@@ -3233,7 +3377,7 @@ stepRaceFrame dt race model =
                                             p2Rem - dt
 
                                         p2Cam =
-                                            RacerCamera.updateRaceCamera dt race.cameraMode p2.physics p2.vehicle p2.camera
+                                            RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 p2.physics p2.vehicle p2.camera
                                     in
                                     if p2NextRem <= 0.0 then
                                         let
@@ -3303,7 +3447,7 @@ stepRaceFrame dt race model =
                                             max p2.topSpeedKmh p2SpeedKmh
 
                                         p2Cam =
-                                            RacerCamera.updateRaceCamera dt race.cameraMode p2NextPhys p2.vehicle p2.camera
+                                            RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 p2NextPhys p2.vehicle p2.camera
 
                                         p2Crash =
                                             List.filterMap
@@ -3322,11 +3466,46 @@ stepRaceFrame dt race model =
                                             case p2Crash of
                                                 Just r ->
                                                     ( CrashRecoveryPhase (crashRecoverySeconds r) r
-                                                    , [ Ports.playSfx { kind = "impact", intensity = 1.0 } ]
+                                                    , if r == StructuralCollapse then
+                                                        [ Ports.playSfx { kind = "smash", intensity = 1.0 }
+                                                        , Ports.playSfx { kind = "impact", intensity = 1.0 }
+                                                        ]
+
+                                                      else
+                                                        [ Ports.playSfx { kind = "impact", intensity = 1.0 } ]
                                                     )
 
                                                 Nothing ->
                                                     ( ActiveDriving, [] )
+
+                                        p2ExtraSfx =
+                                            p2Events
+                                                |> List.filterMap
+                                                    (\ev ->
+                                                        case ev of
+                                                            Impact { impulse, scrape } ->
+                                                                if not scrape && impulse > 0.12 then
+                                                                    Just (Ports.playSfx { kind = "impact", intensity = clamp 0.15 1.0 impulse })
+
+                                                                else
+                                                                    Nothing
+
+                                                            Landing { impulse } ->
+                                                                if impulse > 0.12 then
+                                                                    Just (Ports.playSfx { kind = "landing", intensity = clamp 0.15 1.0 impulse })
+
+                                                                else
+                                                                    Nothing
+
+                                                            BrickDetached _ ->
+                                                                Just (Ports.playSfx { kind = "pop", intensity = 0.85 })
+
+                                                            CheckpointCrossed _ ->
+                                                                Just (Ports.playSfx { kind = "checkpoint", intensity = 0.9 })
+
+                                                            _ ->
+                                                                Nothing
+                                                    )
                                     in
                                     ( Just
                                         { p2
@@ -3336,7 +3515,7 @@ stepRaceFrame dt race model =
                                             , subPhase = p2NextSubphase
                                             , camera = p2Cam
                                         }
-                                    , crashSfx
+                                    , crashSfx ++ p2ExtraSfx
                                     , List.filter isScenerySmash p2Events
                                     )
 
@@ -3394,7 +3573,7 @@ stepRaceFrame dt race model =
                 carCollided =
                     carHit.collided
 
-                ( carCollisionDebris, debrisSeedAfterCollision ) =
+                ( carCollisionDebris, debrisSeedAfterCollision, propsAfterCollision ) =
                     if carCollided && carImpactSpeed > 1.8 then
                         let
                             p2Pos =
@@ -3405,14 +3584,14 @@ stepRaceFrame dt race model =
                             midPos =
                                 Vec3.scale 0.5 (Vec3.add resolvedP1.position p2Pos)
 
-                            debrisPal =
-                                race.meshes.debrisColors
-                                    ++ (resolvedP2 |> Maybe.map (\p2A -> p2A.meshes.debrisColors) |> Maybe.withDefault [])
+                            bundles =
+                                race.meshes
+                                    :: (resolvedP2 |> Maybe.map (\p2A -> [ p2A.meshes ]) |> Maybe.withDefault [])
                         in
-                        spawnDebrisBurst race.debrisSeed midPos resolvedP1.progressS debrisPal
+                        spawnCarBumpBurst model.partCache model.props race.debrisSeed midPos resolvedP1.progressS bundles
 
                     else
-                        ( [], race.debrisSeed )
+                        ( [], race.debrisSeed, model.props )
 
                 collisionSfx =
                     if carCollided && carImpactSpeed > 1.8 then
@@ -3440,17 +3619,17 @@ stepRaceFrame dt race model =
                         Nothing ->
                             Nothing
 
-                ( p2WreckPieces, debrisSeedAfterP2 ) =
+                ( p2WreckPieces, debrisSeedAfterP2, propsAfterP2 ) =
                     case ( race.player2, finalP2 ) of
                         ( Just before, Just after ) ->
                             if before.subPhase == ActiveDriving && after.subPhase == CrashRecoveryPhase (crashRecoverySeconds StructuralCollapse) StructuralCollapse then
-                                spawnWreckDebris debrisSeedAfterCollision after.physics after.vehicle after.meshes.debrisColors
+                                spawnWreckDebris model.safeMode model.partCache propsAfterCollision debrisSeedAfterCollision after.physics after.vehicle after.meshes
 
                             else
-                                ( [], debrisSeedAfterCollision )
+                                ( [], debrisSeedAfterCollision, propsAfterCollision )
 
                         _ ->
-                            ( [], debrisSeedAfterCollision )
+                            ( [], debrisSeedAfterCollision, propsAfterCollision )
 
                 collidedShake =
                     if carCollided && carImpactSpeed > 1.8 then
@@ -3478,14 +3657,14 @@ stepRaceFrame dt race model =
                         , elapsedTime = nextElapsed
                         , topSpeedKmh = nextTopSpeed
                         , hudAlert = nextAlert
-                        , debris = List.take maxDebrisPieces (p2WreckPieces ++ carCollisionDebris ++ steppedDebris)
+                        , debris = List.take (maxDebrisPiecesFor model.safeMode) (p2WreckPieces ++ carCollisionDebris ++ steppedDebris)
                         , debrisSeed = debrisSeedAfterP2
                         , shake = collidedShake
                         , camera = applyShake collidedShake nextElapsed nextCam
                         , player2 = finalP2
                     }
             in
-            processPhysicsEvents (p2WinEvents ++ updatedEvents) (collisionSfx ++ p2Sfx) baseRace model
+            processPhysicsEvents (p2WinEvents ++ updatedEvents) (collisionSfx ++ p2Sfx) baseRace { model | props = propsAfterP2 }
 
 
 processPhysicsEvents : List PhysicsEvent -> List (Cmd Msg) -> RaceState -> Model -> ( Model, Cmd Msg )
@@ -3557,7 +3736,7 @@ processPhysicsEvents events extraCmds race model =
             updatedRace =
                 { race
                     | subPhase = celebPhase
-                    , debris = List.take maxDebrisPieces (confettiPieces ++ race.debris)
+                    , debris = List.take (maxDebrisPiecesFor model.safeMode) (confettiPieces ++ race.debris)
                     , debrisSeed = nextSeed
                 }
         in
@@ -3580,48 +3759,51 @@ processPhysicsEvents events extraCmds race model =
 
     else
         let
-            stepEv ev ( rAcc, cmdAcc ) =
+            stepEv ev ( rAcc, propsAcc, cmdAcc ) =
                 case ev of
                     Impact { impulse, scrape } ->
                         let
                             bumped =
                                 { rAcc | shake = min 1.0 (rAcc.shake + impactShake scrape impulse) }
                         in
-                        if not scrape && impulse > 1.2 then
+                        if not scrape && impulse > 0.12 then
                             ( bumped
-                            , Ports.playSfx { kind = "impact", intensity = clamp 0.15 1.0 (impulse / 18.0) } :: cmdAcc
+                            , propsAcc
+                            , Ports.playSfx { kind = "impact", intensity = clamp 0.15 1.0 impulse } :: cmdAcc
                             )
 
                         else
-                            ( bumped, cmdAcc )
+                            ( bumped, propsAcc, cmdAcc )
 
                     Landing { impulse } ->
                         let
                             bumped =
                                 { rAcc | shake = min 1.0 (rAcc.shake + landingShake impulse) }
                         in
-                        if impulse > 1.0 then
+                        if impulse > 0.12 then
                             ( bumped
-                            , Ports.playSfx { kind = "landing", intensity = clamp 0.15 1.0 (impulse / 16.0) } :: cmdAcc
+                            , propsAcc
+                            , Ports.playSfx { kind = "landing", intensity = clamp 0.15 1.0 impulse } :: cmdAcc
                             )
 
                         else
-                            ( bumped, cmdAcc )
+                            ( bumped, propsAcc, cmdAcc )
 
                     BrickDetached _ ->
                         let
-                            ( spawned, nextSeed ) =
-                                spawnDebrisBurst rAcc.debrisSeed rAcc.physics.position rAcc.physics.progressS rAcc.meshes.debrisColors
+                            ( spawned, nextSeed, nextProps ) =
+                                spawnDetachedCarParts model.partCache propsAcc rAcc.debrisSeed rAcc.physics rAcc.vehicle rAcc.meshes
                         in
                         ( { rAcc
-                            | debris = List.take maxDebrisPieces (spawned ++ rAcc.debris)
+                            | debris = List.take (maxDebrisPiecesFor model.safeMode) (spawned ++ rAcc.debris)
                             , debrisSeed = nextSeed
                           }
+                        , nextProps
                         , Ports.playSfx { kind = "pop", intensity = 0.85 } :: cmdAcc
                         )
 
                     ScenerySmashed smash ->
-                        smashScenery model.language smash ( rAcc, cmdAcc )
+                        smashScenery model.safeMode model.partCache model.language smash ( rAcc, propsAcc, cmdAcc )
 
                     CheckpointCrossed { index } ->
                         let
@@ -3662,38 +3844,42 @@ processPhysicsEvents events extraCmds race model =
                             , splitFlash = Just { time = splitT, timer = 3.0 }
                             , hudAlert = Just alert
                           }
+                        , propsAcc
                         , Ports.playSfx { kind = "checkpoint", intensity = 0.9 } :: cmdAcc
                         )
 
                     Crashed StructuralCollapse ->
-                        -- Out of health: the car breaks apart into its bricks and is
-                        -- rebuilt at the last checkpoint once the overlay has told the player.
+                        -- Out of health: the car breaks apart into its exact constituent
+                        -- parts and is rebuilt at the last checkpoint once the overlay
+                        -- has told the player.
                         let
-                            ( pieces, nextSeed ) =
-                                spawnWreckDebris rAcc.debrisSeed rAcc.physics rAcc.vehicle rAcc.meshes.debrisColors
+                            ( pieces, nextSeed, nextProps ) =
+                                spawnWreckDebris model.safeMode model.partCache propsAcc rAcc.debrisSeed rAcc.physics rAcc.vehicle rAcc.meshes
                         in
                         ( { rAcc
                             | subPhase = CrashRecoveryPhase (crashRecoverySeconds StructuralCollapse) StructuralCollapse
-                            , debris = List.take maxDebrisPieces (pieces ++ rAcc.debris)
+                            , debris = List.take (maxDebrisPiecesFor model.safeMode) (pieces ++ rAcc.debris)
                             , debrisSeed = nextSeed
                             , shake = 1.0
                           }
+                        , nextProps
                         , Ports.playSfx { kind = "smash", intensity = 1.0 } :: Ports.playSfx { kind = "impact", intensity = 1.0 } :: cmdAcc
                         )
 
                     Crashed reason ->
                         ( { rAcc | subPhase = CrashRecoveryPhase (crashRecoverySeconds reason) reason }
+                        , propsAcc
                         , Ports.playSfx { kind = "impact", intensity = 1.0 } :: cmdAcc
                         )
 
                     FinishedRace ->
-                        ( rAcc, cmdAcc )
+                        ( rAcc, propsAcc, cmdAcc )
 
-            ( finalRace, sfxList ) =
-                List.foldl stepEv ( race, [] ) events
+            ( finalRace, finalProps, sfxList ) =
+                List.foldl stepEv ( race, model.props, [] ) events
 
             nextModel =
-                { model | page = RacePage finalRace }
+                { model | page = RacePage finalRace, props = finalProps }
 
             audioCmd =
                 raceAudioCmd nextModel
@@ -4000,9 +4186,22 @@ startRaceFromDoc title doc vehicle meshes model =
             , graphics = GraphicsLoss.init
             }
 
+        propsWithCars =
+            modelWithTrack.props
+                |> ensureCarPartProps modelWithTrack.partCache meshes
+                |> (\p ->
+                        case maybeP2 of
+                            Just p2 ->
+                                ensureCarPartProps modelWithTrack.partCache p2.meshes p
+
+                            Nothing ->
+                                p
+                   )
+
         nextModel =
             { modelWithTrack
                 | page = RacePage race
+                , props = propsWithCars
                 , pressedKeys = Set.empty
                 , touch = emptyTouch
                 , shareCopiedNotice = False
@@ -4329,78 +4528,36 @@ sampleP2Input model =
     GamepadControl.combine (Gamepad.state model.gamepad2) baseInput
 
 
-{-| Hard cap on live debris bricks (racer pop-offs + smashed scenery). The oldest
-pieces are dropped first, and all pieces share one GPU brick mesh, so a crash
-stays cheap on phones.
+{-| Hard cap on live debris pieces (car parts + smashed scenery/building
+clusters + finish confetti). Tighter in `safeMode` to protect mobile GPUs.
 -}
-maxDebrisPieces : Int
-maxDebrisPieces =
-    72
+maxDebrisPiecesFor : Bool -> Int
+maxDebrisPiecesFor safeMode =
+    if safeMode then
+        96
+
+    else
+        160
 
 
-{-| Integrate tumbling debris bricks: gravity, a few damped bounces on the
-terrain, ground friction, and expiry after their short lifetime.
+{-| Maximum parts emitted by a single car wreck before even sampling kicks in.
 -}
-stepDebrisParticles : Float -> GeneratedTrack -> List DebrisPiece -> List DebrisPiece
-stepDebrisParticles dt track pieces =
-    pieces
-        |> List.filterMap
-            (\p ->
-                let
-                    nextAge =
-                        p.age + dt
-                in
-                if nextAge >= p.lifetime then
-                    Nothing
+maxWreckPiecesFor : Bool -> Int
+maxWreckPiecesFor safeMode =
+    if safeMode then
+        56
 
-                else
-                    let
-                        fallVel =
-                            Vec3.add p.velocity (vec3 0 (-9.81 * dt) 0)
+    else
+        96
 
-                        movedPos =
-                            Vec3.add p.position (Vec3.scale dt fallVel)
 
-                        halfHeight =
-                            Vec3.getY p.size * 0.5
-
-                        groundY =
-                            if p.groundS < 0.0 then
-                                -1.0e9
-
-                            else
-                                Track.groundHeightAt track p.groundS (Vec3.getX movedPos) (Vec3.getZ movedPos) + halfHeight
-                    in
-                    if Vec3.getY movedPos <= groundY then
-                        let
-                            vy =
-                                Vec3.getY fallVel
-
-                            bounceVy =
-                                if vy < -1.2 then
-                                    -vy * 0.32
-
-                                else
-                                    0.0
-                        in
-                        Just
-                            { p
-                                | position = vec3 (Vec3.getX movedPos) groundY (Vec3.getZ movedPos)
-                                , velocity = vec3 (Vec3.getX fallVel * 0.8) bounceVy (Vec3.getZ fallVel * 0.8)
-                                , rotation = p.rotation + p.spinRate * dt
-                                , spinRate = p.spinRate * 0.75
-                                , age = nextAge
-                            }
-
-                    else
-                        Just
-                            { p
-                                | position = movedPos
-                                , velocity = fallVel
-                                , rotation = p.rotation + p.spinRate * dt
-                                , age = nextAge
-                            }
-            )
+{-| Ensure every constituent part of a vehicle has its `PropModel` cached in
+`Scenery.Props` (using catalog geometry from `partCache`, or the car's
+synthesized/MPD-inline `fallbackPartModels`).
+-}
+ensureCarPartProps : PartCache -> CarMeshBundle -> Scenery.Props -> Scenery.Props
+ensureCarPartProps cache meshes props =
+    Scenery.ensurePartModels cache meshes.fallbackPartModels (List.map .file meshes.debrisParts) props
 
 
 type alias CarCollisionRes =
@@ -4511,105 +4668,97 @@ carBumpDamage impactSpeed =
         0.0
 
 
-confettiPalette : List { r : Float, g : Float, b : Float }
-confettiPalette =
-    [ { r = 0.98, g = 0.78, b = 0.04 }
-    , { r = 0.92, g = 0.23, b = 0.23 }
-    , { r = 0.22, g = 0.74, b = 0.97 }
-    , { r = 0.93, g = 0.28, b = 0.6 }
-    , { r = 0.22, g = 0.78, b = 0.44 }
-    , { r = 0.98, g = 0.55, b = 0.15 }
-    , { r = 0.95, g = 0.95, b = 0.98 }
-    ]
-
-
 {-| Spawn celebratory confetti brick particles flying up and showering down over the winner.
 -}
 spawnConfettiBurst : Int -> Vec3 -> Float -> ( List DebrisPiece, Int )
 spawnConfettiBurst seed origin groundS =
+    Debris.spawnConfetti seed origin groundS
+
+
+{-| Pop 3 real constituent parts off a car at their live world poses when a hard
+knock triggers `BrickDetached`.
+-}
+spawnDetachedCarParts :
+    PartCache
+    -> Scenery.Props
+    -> Int
+    -> PhysicsState
+    -> VehicleSpec
+    -> CarMeshBundle
+    -> ( List DebrisPiece, Int, Scenery.Props )
+spawnDetachedCarParts cache props seed physics spec meshes =
     let
-        pal =
-            confettiPalette
+        ensuredProps =
+            ensureCarPartProps cache meshes props
 
-        genPiece =
-            Random.map5
-                (\vx vz vy spin colIdx ->
-                    let
-                        col =
-                            pal
-                                |> List.drop (modBy (List.length pal) colIdx)
-                                |> List.head
-                                |> Maybe.withDefault { r = 0.98, g = 0.78, b = 0.04 }
-                    in
-                    { position = Vec3.add origin (vec3 (vx * 0.3) 0.5 (vz * 0.3))
-                    , velocity = vec3 vx vy vz
-                    , rotation = vx * 0.8
-                    , spinRate = spin
-                    , size = vec3 0.12 0.04 0.08
-                    , color = vec3 col.r col.g col.b
-                    , age = 0.0
-                    , lifetime = 4.5
-                    , groundS = groundS
-                    }
-                )
-                (Random.float -7.5 7.5)
-                (Random.float -7.5 7.5)
-                (Random.float 6.0 14.0)
-                (Random.float -16.0 16.0)
-                (Random.int 0 99)
-
-        genList =
-            Random.list 28 genPiece
+        placedParts =
+            Render.carPlacedParts physics spec meshes
     in
-    Random.step genList (Random.initialSeed seed)
-        |> Tuple.mapSecond (\s -> Tuple.first (Random.step (Random.int 1 999999) s))
+    if List.isEmpty placedParts then
+        let
+            ( pieces, nextSeed ) =
+                Debris.spawnGenericBurst seed physics.position physics.progressS meshes.debrisColors
+        in
+        ( pieces, nextSeed, ensuredProps )
+
+    else
+        let
+            ( pieces, nextSeed ) =
+                Debris.spawnRandomPlacedParts
+                    seed
+                    (Scenery.lookupPartModel ensuredProps)
+                    3
+                    { center = Vec3.add physics.position (vec3 0 0.25 0)
+                    , baseVelocity = Vec3.scale 0.4 physics.velocity
+                    , outwardSpeed = 3.0
+                    , upwardSpeed = 4.2
+                    , spreadSpeed = 2.4
+                    , maxSpinRate = 11.0
+                    , lifetimeMin = 2.0
+                    , lifetimeMax = 2.8
+                    , groundS = physics.progressS
+                    , maxPieces = 3
+                    }
+                    placedParts
+        in
+        ( pieces, nextSeed, ensuredProps )
 
 
-spawnDebrisBurst : Int -> Vec3 -> Float -> List { r : Float, g : Float, b : Float } -> ( List DebrisPiece, Int )
-spawnDebrisBurst seed origin groundS palette =
+{-| Emit 4 real parts sampled from the colliding cars' constituent `debrisParts`
+on a car-to-car bump (local split-screen or online room).
+-}
+spawnCarBumpBurst :
+    PartCache
+    -> Scenery.Props
+    -> Int
+    -> Vec3
+    -> Float
+    -> List CarMeshBundle
+    -> ( List DebrisPiece, Int, Scenery.Props )
+spawnCarBumpBurst cache props seed origin groundS bundles =
     let
-        palArray =
-            if List.isEmpty palette then
-                [ { r = 0.85, g = 0.16, b = 0.16 }
-                , { r = 0.95, g = 0.78, b = 0.12 }
-                , { r = 0.15, g = 0.42, b = 0.82 }
-                ]
+        ensuredProps =
+            List.foldl (ensureCarPartProps cache) props bundles
 
-            else
-                palette
+        partSpecs =
+            bundles
+                |> List.concatMap .debrisParts
+                |> List.map (\p -> { file = p.file, color = p.color, localToParent = p.localToParent })
 
-        genPiece =
-            Random.map5
-                (\vx vz vy spin colIdx ->
-                    let
-                        col =
-                            palArray
-                                |> List.drop (modBy (List.length palArray) colIdx)
-                                |> List.head
-                                |> Maybe.withDefault { r = 0.85, g = 0.16, b = 0.16 }
-                    in
-                    { position = Vec3.add origin (vec3 0 0.32 0)
-                    , velocity = vec3 vx vy vz
-                    , rotation = vx * 0.4
-                    , spinRate = spin
-                    , size = vec3 0.14 0.08 0.1
-                    , color = vec3 col.r col.g col.b
-                    , age = 0.0
-                    , lifetime = 2.4
-                    , groundS = groundS
-                    }
-                )
-                (Random.float -4.8 4.8)
-                (Random.float -4.8 4.8)
-                (Random.float 2.6 6.2)
-                (Random.float -11.0 11.0)
-                (Random.int 0 99)
+        fallbackPalette =
+            List.concatMap .debrisColors bundles
 
-        genList =
-            Random.list 4 genPiece
+        ( pieces, nextSeed ) =
+            Debris.spawnSampledPartBurst
+                seed
+                (Scenery.lookupPartModel ensuredProps)
+                origin
+                groundS
+                4
+                partSpecs
+                fallbackPalette
     in
-    Random.step genList (Random.initialSeed seed)
-        |> Tuple.mapSecond (\s -> Tuple.first (Random.step (Random.int 1 999999) s))
+    ( pieces, nextSeed, ensuredProps )
 
 
 {-| Seconds a crash keeps the car out before it is put back at the last
@@ -4626,164 +4775,132 @@ crashRecoverySeconds reason =
             2.2
 
 
-{-| Break the whole car apart into loose bricks: pieces the size of 1x2 to
-2x4 bricks in the car's own colours, scattered from inside its bounding box
-and thrown up and outward.
+{-| Break the whole car apart into its exact constituent LDraw parts at their
+live world poses (including articulated steering yaw and wheel spin), using
+even sampling only when a custom build exceeds the per-wreck cap.
 -}
-spawnWreckDebris : Int -> PhysicsState -> VehicleSpec -> List { r : Float, g : Float, b : Float } -> ( List DebrisPiece, Int )
-spawnWreckDebris seed physics spec palette =
+spawnWreckDebris :
+    Bool
+    -> PartCache
+    -> Scenery.Props
+    -> Int
+    -> PhysicsState
+    -> VehicleSpec
+    -> CarMeshBundle
+    -> ( List DebrisPiece, Int, Scenery.Props )
+spawnWreckDebris safeMode cache props seed physics spec meshes =
     let
-        palArray =
-            if List.isEmpty palette then
-                [ { r = 0.85, g = 0.16, b = 0.16 }, { r = 0.95, g = 0.78, b = 0.12 } ]
+        ensuredProps =
+            ensureCarPartProps cache meshes props
 
-            else
-                palette
-
-        lo =
-            Vec3.scale (1.0 / 160.0) spec.boundsMinLdu
-
-        hi =
-            Vec3.scale (1.0 / 160.0) spec.boundsMaxLdu
-
-        fwd =
-            Physics.forwardVector physics.yaw
-
-        right =
-            Physics.rightVector physics.yaw
-
-        carVel =
-            Vec3.scale 0.45 physics.velocity
-
-        pieceCount =
-            clamp 10 36 spec.placementCount
-
-        brickSizes =
-            [ vec3 0.125 0.075 0.25, vec3 0.25 0.075 0.25, vec3 0.25 0.075 0.5, vec3 0.125 0.075 0.125 ]
-
-        genPiece =
-            Random.map5
-                (\( fx, fy, fz ) ( vx, vz, vy ) spin sizeIdx colIdx ->
-                    let
-                        localX =
-                            Vec3.getX lo + fx * (Vec3.getX hi - Vec3.getX lo)
-
-                        localZ =
-                            Vec3.getZ lo + fz * (Vec3.getZ hi - Vec3.getZ lo)
-
-                        height =
-                            0.1 + fy * max 0.2 (abs (Vec3.getY hi - Vec3.getY lo))
-
-                        origin =
-                            physics.position
-                                |> Vec3.add (Vec3.scale localX right)
-                                |> Vec3.add (Vec3.scale -localZ fwd)
-                                |> Vec3.add (vec3 0 height 0)
-
-                        col =
-                            palArray
-                                |> List.drop (modBy (List.length palArray) colIdx)
-                                |> List.head
-                                |> Maybe.withDefault { r = 0.85, g = 0.16, b = 0.16 }
-                    in
-                    { position = origin
-                    , velocity = Vec3.add carVel (vec3 vx vy vz)
-                    , rotation = vx * 0.5
-                    , spinRate = spin
-                    , size =
-                        brickSizes
-                            |> List.drop (modBy (List.length brickSizes) sizeIdx)
-                            |> List.head
-                            |> Maybe.withDefault (vec3 0.25 0.075 0.25)
-                    , color = vec3 col.r col.g col.b
-                    , age = 0.0
-                    , lifetime = 4.2
-                    , groundS = physics.progressS
-                    }
-                )
-                (Random.map3 (\a b c -> ( a, b, c )) (Random.float 0 1) (Random.float 0 1) (Random.float 0 1))
-                (Random.map3 (\a b c -> ( a, b, c )) (Random.float -3.5 3.5) (Random.float -3.5 3.5) (Random.float 1.8 5.5))
-                (Random.float -9.0 9.0)
-                (Random.int 0 3)
-                (Random.int 0 99)
+        placedParts =
+            Render.carPlacedParts physics spec meshes
     in
-    Random.step (Random.list pieceCount genPiece) (Random.initialSeed seed)
-        |> Tuple.mapSecond (\s -> Tuple.first (Random.step (Random.int 1 999999) s))
+    if List.isEmpty placedParts then
+        let
+            ( pieces, nextSeed ) =
+                Debris.spawnGenericBurst seed physics.position physics.progressS meshes.debrisColors
+        in
+        ( pieces, nextSeed, ensuredProps )
+
+    else
+        let
+            ( pieces, nextSeed ) =
+                Debris.spawnFromPlacedParts
+                    seed
+                    (Scenery.lookupPartModel ensuredProps)
+                    { center = Vec3.add physics.position (vec3 0 0.25 0)
+                    , baseVelocity = Vec3.scale 0.45 physics.velocity
+                    , outwardSpeed = 3.2
+                    , upwardSpeed = 3.8
+                    , spreadSpeed = 1.6
+                    , maxSpinRate = 9.0
+                    , lifetimeMin = 3.6
+                    , lifetimeMax = 4.6
+                    , groundS = physics.progressS
+                    , maxPieces = maxWreckPiecesFor safeMode
+                    }
+                    placedParts
+        in
+        ( pieces, nextSeed, ensuredProps )
 
 
-{-| Shatter one scenery piece into loose bricks thrown along the racer's heading.
+{-| Shatter one scenery obstacle or building into its exact constituent LDraw
+parts (small/medium props) or lazily cached spatial brick clusters (large 1:1
+buildings) at their exact built world poses.
 -}
-spawnSceneryDebris : Int -> TrackObstacle -> Float -> Vec3 -> ( List DebrisPiece, Int )
-spawnSceneryDebris seed obs impactSpeed direction =
+spawnSceneryDebris :
+    Bool
+    -> PartCache
+    -> Scenery.Props
+    -> Season
+    -> Int
+    -> TrackObstacle
+    -> Float
+    -> Vec3
+    -> ( List DebrisPiece, Int, Scenery.Props )
+spawnSceneryDebris safeMode cache props season seed obs impactSpeed direction =
     let
-        style =
-            TerrainMesh.sceneryDebrisStyle obs.kind
-
-        colors =
-            if List.isEmpty style.colors then
-                [ vec3 0.5 0.5 0.5 ]
-
-            else
-                style.colors
+        parentWorld =
+            Scenery.obstacleWorldMatrix season props obs
 
         throw =
             clamp 2.0 14.0 impactSpeed
 
-        genPiece =
-            Random.map5
-                (\( ox, oz, oy ) ( fwdMul, side ) up ( spin, life ) colIdx ->
-                    let
-                        sideDir =
-                            vec3 -(Vec3.getZ direction) 0 (Vec3.getX direction)
-
-                        vel =
-                            Vec3.scale (throw * fwdMul) direction
-                                |> Vec3.add (Vec3.scale side sideDir)
-                                |> Vec3.add (vec3 0 up 0)
-                    in
-                    { position =
-                        Vec3.add obs.position
-                            (vec3 (ox * obs.radiusM) (oy * obs.heightM + 0.15) (oz * obs.radiusM))
-                    , velocity = vel
-                    , rotation = ox * 3.0
-                    , spinRate = spin
-                    , size = Vec3.scale style.scale (vec3 0.5 0.24 0.25)
-                    , color =
-                        colors
-                            |> List.drop (modBy (List.length colors) colIdx)
-                            |> List.head
-                            |> Maybe.withDefault (vec3 0.5 0.5 0.5)
-                    , age = 0.0
-                    , lifetime = life
-                    , groundS = obs.s
-                    }
-                )
-                (Random.map3 (\a b c -> ( a, b, c )) (Random.float -0.8 0.8) (Random.float -0.8 0.8) (Random.float 0.0 1.0))
-                (Random.map2 Tuple.pair (Random.float 0.3 0.85) (Random.float -2.6 2.6))
-                (Random.float 2.0 5.5)
-                (Random.map2 Tuple.pair (Random.float -12.0 12.0) (Random.float 3.2 4.4))
-                (Random.int 0 99)
+        burstParams =
+            { center = Vec3.add obs.position (vec3 0 (obs.heightM * 0.4) 0)
+            , baseVelocity = Vec3.scale (throw * 0.55) direction
+            , outwardSpeed = clamp 1.4 4.5 (throw * 0.35)
+            , upwardSpeed = clamp 2.2 5.2 (throw * 0.4)
+            , spreadSpeed = 2.0
+            , maxSpinRate = 10.0
+            , lifetimeMin = 3.2
+            , lifetimeMax = 4.4
+            , groundS = obs.s
+            , maxPieces = maxDebrisPiecesFor safeMode
+            }
     in
-    Random.step (Random.list style.count genPiece) (Random.initialSeed seed)
-        |> Tuple.mapSecond (\s -> Tuple.first (Random.step (Random.int 1 999999) s))
+    case SceneryParts.shatterSpec season obs of
+        IndividualParts { parts } ->
+            let
+                ensuredProps =
+                    Scenery.ensurePartModels cache Dict.empty (List.map .file parts) props
+
+                ( pieces, nextSeed ) =
+                    Debris.spawnFromParts seed (Scenery.lookupPartModel ensuredProps) parentWorld burstParams parts
+            in
+            ( pieces, nextSeed, ensuredProps )
+
+        BuildingClusters { clusters } ->
+            let
+                ensuredProps =
+                    Scenery.ensureClusterModels cache clusters props
+
+                ( pieces, nextSeed ) =
+                    Debris.spawnFromClusters seed (Scenery.lookupClusterModel ensuredProps) parentWorld burstParams clusters
+            in
+            ( pieces, nextSeed, ensuredProps )
 
 
 {-| Remove a smashed scenery piece from the race track, rebuild just its chunk's
-scenery mesh, scatter its bricks, and give a short camera shake, pop sound and
-banner. Ignores pieces that are already gone (e.g. hit by both players). In an
-online room the smash is also told to the other pages (`smashEvent`).
+scenery mesh, scatter its exact parts or building clusters, and give a short
+camera shake, pop sound and banner. Ignores pieces that are already gone (e.g.
+hit by both players). In an online room the smash is also told to the other
+pages (`smashEvent`).
 -}
 smashScenery :
-    Language
+    Bool
+    -> PartCache
+    -> Language
     -> { obstacleId : Int, impactSpeed : Float, direction : Vec3 }
-    -> ( RaceState, List (Cmd Msg) )
-    -> ( RaceState, List (Cmd Msg) )
-smashScenery lang smash ( race, cmds ) =
-    case shatterScenery smash race of
+    -> ( RaceState, Scenery.Props, List (Cmd Msg) )
+    -> ( RaceState, Scenery.Props, List (Cmd Msg) )
+smashScenery safeMode cache lang smash ( race, props, cmds ) =
+    case shatterScenery safeMode cache props smash race of
         Nothing ->
-            ( race, cmds )
+            ( race, props, cmds )
 
-        Just ( shattered, at ) ->
+        Just ( shattered, nextProps, at ) ->
             let
                 alert =
                     case shattered.hudAlert of
@@ -4798,19 +4915,24 @@ smashScenery lang smash ( race, cmds ) =
                 , hudAlert = alert
               }
                 |> tellRoom (smashEvent race.elapsedTime at smash)
+            , nextProps
             , Ports.playSfx { kind = "smash", intensity = clamp 0.3 1.0 (smash.impactSpeed / 14.0) } :: cmds
             )
 
 
 {-| Take a smashed scenery piece off the race track, rebuild just its chunk's
-scenery mesh and scatter its bricks; with where the piece stood. `Nothing` when
-the piece is already gone (e.g. hit by both players).
+scenery mesh and scatter its exact bricks/clusters; with updated props cache
+and where the piece stood. `Nothing` when the piece is already gone (e.g. hit
+by both players).
 -}
 shatterScenery :
-    { obstacleId : Int, impactSpeed : Float, direction : Vec3 }
+    Bool
+    -> PartCache
+    -> Scenery.Props
+    -> { obstacleId : Int, impactSpeed : Float, direction : Vec3 }
     -> RaceState
-    -> Maybe ( RaceState, Vec3 )
-shatterScenery smash race =
+    -> Maybe ( RaceState, Scenery.Props, Vec3 )
+shatterScenery safeMode cache props smash race =
     List.filter (\o -> o.id == smash.obstacleId) race.track.obstacles
         |> List.head
         |> Maybe.map
@@ -4819,15 +4941,16 @@ shatterScenery smash race =
                     nextTrack =
                         Track.removeObstacles [ obs.id ] race.track
 
-                    ( pieces, nextSeed ) =
-                        spawnSceneryDebris race.debrisSeed obs smash.impactSpeed smash.direction
+                    ( pieces, nextSeed, nextProps ) =
+                        spawnSceneryDebris safeMode cache props race.track.config.map.season race.debrisSeed obs smash.impactSpeed smash.direction
                 in
                 ( { race
                     | track = nextTrack
                     , bundle = TerrainMesh.rebuildChunkScenery nextTrack obs.s race.bundle
-                    , debris = List.take maxDebrisPieces (pieces ++ race.debris)
+                    , debris = List.take (maxDebrisPiecesFor safeMode) (pieces ++ race.debris)
                     , debrisSeed = nextSeed
                   }
+                , nextProps
                 , obs.position
                 )
             )
@@ -4970,8 +5093,45 @@ raceAudioCmd model =
                         _ ->
                             False
 
-                tel =
+                tel1 =
                     Audio.deriveAudioState isDriving model.audioMuted race.physics race.vehicle
+
+                tel =
+                    case race.player2 of
+                        Nothing ->
+                            tel1
+
+                        Just p2 ->
+                            let
+                                p2Driving =
+                                    case p2.subPhase of
+                                        ActiveDriving ->
+                                            True
+
+                                        _ ->
+                                            False
+
+                                tel2 =
+                                    Audio.deriveAudioState p2Driving model.audioMuted p2.physics p2.vehicle
+                            in
+                            { active = tel1.active || tel2.active
+                            , windGain = max tel1.windGain tel2.windGain
+                            , windHz =
+                                if tel2.windGain > tel1.windGain then
+                                    tel2.windHz
+
+                                else
+                                    tel1.windHz
+                            , rumbleGain = max tel1.rumbleGain tel2.rumbleGain
+                            , rumbleHz =
+                                if tel2.rumbleGain > tel1.rumbleGain then
+                                    tel2.rumbleHz
+
+                                else
+                                    tel1.rumbleHz
+                            , clatterGain = max tel1.clatterGain tel2.clatterGain
+                            , scrapeGain = max tel1.scrapeGain tel2.scrapeGain
+                            }
             in
             Ports.updateAudioState tel
 
@@ -5088,6 +5248,8 @@ subscriptions model =
         , GamePorts.binaryHashDecoded BinaryHashDecoded
         , Ports.buildHistoryLoaded BuildHistoryLoaded
         , Ports.safeModeChanged SafeModeChanged
+        , GamePorts.qualityLoaded QualityLoaded
+        , GamePorts.qualityStepDown QualityStepDown
         , GamePorts.hashChanged HashChanged
         , GamePorts.tiltStatus TiltStatusChanged
         , GamePorts.tiltSteer TiltSteerChanged
@@ -5278,8 +5440,14 @@ view model =
                                 }
                             )
 
+                renderScale =
+                    toFloat (FrameGuard.scaled model.frameGuard 1000) / 1000
+
                 raceView =
-                    Race.view
+                    Race.viewWithQuality
+                        { quality = effectiveQuality model
+                        , renderScale = renderScale
+                        }
                         race.bundle
                         race.track
                         race.vehicle
@@ -5289,8 +5457,8 @@ view model =
                         race.physics
                         race.debris
                         race.camera
-                        (SafeMode.canvasSide model.safeMode model.viewportWidth)
-                        (SafeMode.canvasSide model.safeMode model.viewportHeight)
+                        (FrameGuard.scaled model.frameGuard model.viewportWidth)
+                        (FrameGuard.scaled model.frameGuard model.viewportHeight)
                         { language = model.language
                         , courseTitle = RI18n.mapTitle model.language race.track.config.map
                         , map = race.track.config.map
@@ -5566,6 +5734,8 @@ enterGarageFromRaceOrResults doc title vehicle meshes model =
     in
     ( { model
         | page = SetupPage garage
+        , activeSlot = Garage.SlotPlayer1
+        , playerOneCar = Nothing
         , pressedKeys = Set.empty
         , touch = emptyTouch
         , shareCopiedNotice = False
@@ -5607,6 +5777,15 @@ handleCelebrationGamepad race celeb edges model =
 
         GamepadControl.CelebNoAction ->
             ( model, Cmd.none )
+
+
+effectiveQuality : Model -> QualityTier
+effectiveQuality model =
+    Quality.initialTier
+        { safeMode = model.safeMode
+        , isMobile = model.showTouchControls
+        , detected = model.quality
+        }
 
 
 {-| Celebration overlay presented on top of the 3D race viewport when a car crosses the finish line.

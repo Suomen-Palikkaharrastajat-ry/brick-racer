@@ -6,6 +6,7 @@ module Racer.Camera exposing
     , initRaceCamera
     , updateGarageCamera
     , updateRaceCamera
+    , updateRaceCameraWithStick
     )
 
 {-| Camera controllers bridging `Racer.Types` and `Render.Camera.Camera`.
@@ -112,7 +113,22 @@ cycleMode mode =
 -}
 updateRaceCamera : Float -> CameraMode -> PhysicsState -> VehicleSpec -> Camera -> Camera
 updateRaceCamera dt mode physics spec cam =
+    updateRaceCameraWithStick dt mode { rightX = 0, rightY = 0 } physics spec cam
+
+
+{-| Update race camera with optional right-stick look/orbit input (`rightX`, `rightY` in `-1..1`).
+
+In `OrbitCam`, the right stick orbits freely around the car. In `ChaseCam`,
+pushing the right stick pans and tilts around the car while held, and
+releasing it lets the chase spring smoothly recenter behind the car.
+
+-}
+updateRaceCameraWithStick : Float -> CameraMode -> { rightX : Float, rightY : Float } -> PhysicsState -> VehicleSpec -> Camera -> Camera
+updateRaceCameraWithStick dt mode stick physics spec cam =
     let
+        stickActive =
+            abs stick.rightX > 0.05 || abs stick.rightY > 0.05
+
         extent =
             Vec3.sub spec.boundsMaxLdu spec.boundsMinLdu
 
@@ -172,10 +188,18 @@ updateRaceCamera dt mode physics spec cam =
                     clamp 0.0 1.0 (dt * 9.0)
 
                 nextAz =
-                    lerpAngle baseCam.azimuth desiredAz alpha
+                    if stickActive then
+                        baseCam.azimuth
+
+                    else
+                        lerpAngle baseCam.azimuth desiredAz alpha
 
                 nextEl =
-                    lerp baseCam.elevation desiredEl (clamp 0.0 1.0 (dt * 6.0))
+                    if stickActive then
+                        baseCam.elevation
+
+                    else
+                        lerp baseCam.elevation desiredEl (clamp 0.0 1.0 (dt * 6.0))
 
                 nextDist =
                     lerp baseCam.distance desiredDist (clamp 0.0 1.0 (dt * 5.0))
@@ -189,13 +213,20 @@ updateRaceCamera dt mode physics spec cam =
 
                 nextTarget =
                     vec3Lerp targetLerpRate baseCam.target lookAheadTarget
+
+                updatedCam =
+                    { baseCam
+                        | azimuth = nextAz
+                        , elevation = nextEl
+                        , distance = nextDist
+                        , target = nextTarget
+                    }
             in
-            { baseCam
-                | azimuth = nextAz
-                , elevation = nextEl
-                , distance = nextDist
-                , target = nextTarget
-            }
+            if stickActive then
+                Camera.orbitBy (-stick.rightX * dt * 2.4) (stick.rightY * dt * 1.5) updatedCam
+
+            else
+                updatedCam
 
         OrbitCam ->
             let
@@ -204,10 +235,17 @@ updateRaceCamera dt mode physics spec cam =
 
                 deltaMove =
                     Vec3.sub targetPt baseCam.target
+
+                movedCam =
+                    { baseCam
+                        | target = Vec3.add baseCam.target deltaMove
+                    }
             in
-            { baseCam
-                | target = Vec3.add baseCam.target deltaMove
-            }
+            if stickActive then
+                Camera.orbitBy (-stick.rightX * dt * 2.2) (stick.rightY * dt * 1.4) movedCam
+
+            else
+                movedCam
 
 
 {-| Point the chase camera aims at: part way up the car and a little ahead of

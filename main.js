@@ -9,6 +9,7 @@ import { initFocusTrap } from './vendor/packages/brick-frame-game/runtime/focus-
 import { initWebglRelease } from './vendor/packages/brick-frame-viewport/runtime/webgl-release.js'
 import { installBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-buffer-cache.js'
 import { initWebglRecovery } from './vendor/packages/brick-frame-viewport/runtime/webgl-recovery.js'
+import { bufferCacheOptionsFor, detectInitialQuality, initQualityMonitor } from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
 import { createAudioEngine } from './audio.js'
 import { Elm } from './src/Main.elm'
 import { tiltSteerOptions } from './steer-mode.js'
@@ -25,6 +26,7 @@ const crashGuard = await initCrashGuard({
   logPrefix: '[brick-racer]',
 })
 const safeMode = crashGuard.safeMode
+const initialQuality = detectInitialQuality({ storageKey: 'palikkakehys.racer.qualityTier', safeMode })
 const notice = createNotice()
 const english = () => readLanguage().startsWith('en')
 
@@ -57,7 +59,9 @@ if (window.matchMedia?.('(pointer: coarse)').matches) {
 // and the game keeps its meshes for the whole session. The build swaps in a
 // cache that frees the buffers of meshes left undrawn (webgl-buffer-cache.js,
 // webgl-kernel-patch.mjs); it has to be in place before the first canvas.
-installBufferCache(globalThis, safeMode ? { idleSweeps: 2 } : {})
+installBufferCache(globalThis, bufferCacheOptionsFor(initialQuality))
+
+let audioEngine = null
 
 // Tilt steering is the shared calibrated `tilt-steer.js`: on by default on
 // phones, the player's saved choice wins (see `steer-mode.js`).
@@ -65,9 +69,19 @@ const { ports, qrScanner } = bootGame({
   elm: Elm.Main,
   env: import.meta.env,
   storagePrefix: 'racer',
-  createAudioEngine,
+  createAudioEngine: (muted) => {
+    audioEngine = createAudioEngine(muted, { lowMemory: safeMode || initialQuality === 'low' })
+    return audioEngine
+  },
   playerPrefix: 'Racer ',
   tiltSteer: tiltSteerOptions,
+})
+
+initQualityMonitor(ports, {
+  storageKey: 'palikkakehys.racer.qualityTier',
+  safeMode,
+  initialTier: initialQuality,
+  onLowMemory: (low) => audioEngine?.setLowMemory?.(low),
 })
 
 // Free the WebGL context of a garage or race canvas Elm has dropped

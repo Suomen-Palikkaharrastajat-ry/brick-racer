@@ -33,7 +33,7 @@ import Racer.Physics as Physics
 import Racer.Scenery as Scenery
 import Racer.TerrainMesh as TerrainMesh
 import Racer.Track as Track
-import Racer.Types exposing (RaceMode(..))
+import Racer.Types exposing (CameraMode(..), RaceMode(..))
 import Studio.Core as Core
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -972,6 +972,28 @@ xboxUiAndMenuSuite =
                     , \_ -> Expect.equal GamepadControl.CelebNewMap readyY
                     , \_ -> Expect.equal GamepadControl.CelebOpenBuilder readyX
                     , \_ -> Expect.equal GamepadControl.CelebBackToMenu readyB
+                    ]
+                    ()
+        , test "right stick orbits race camera in ChaseCam and OrbitCam, and ChaseCam recenters on release" <|
+            \_ ->
+                let
+                    cam0 =
+                        RacerCamera.initRaceCamera 720 testPhysics analyzed.spec
+
+                    pannedChase =
+                        RacerCamera.updateRaceCameraWithStick 0.1 ChaseCam { rightX = 1.0, rightY = 0.0 } testPhysics analyzed.spec cam0
+
+                    releasedChase =
+                        RacerCamera.updateRaceCameraWithStick 0.1 ChaseCam { rightX = 0.0, rightY = 0.0 } testPhysics analyzed.spec pannedChase
+
+                    pannedOrbit =
+                        RacerCamera.updateRaceCameraWithStick 0.1 OrbitCam { rightX = 1.0, rightY = 0.5 } testPhysics analyzed.spec cam0
+                in
+                Expect.all
+                    [ \_ -> Expect.notWithin (Expect.Absolute 0.01) cam0.azimuth pannedChase.azimuth
+                    , \_ -> Expect.lessThan (abs (pannedChase.azimuth - cam0.azimuth)) (abs (releasedChase.azimuth - cam0.azimuth))
+                    , \_ -> Expect.notWithin (Expect.Absolute 0.01) cam0.azimuth pannedOrbit.azimuth
+                    , \_ -> Expect.notWithin (Expect.Absolute 0.01) cam0.elevation pannedOrbit.elevation
                     ]
                     ()
         ]

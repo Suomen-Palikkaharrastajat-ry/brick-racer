@@ -52,6 +52,7 @@ import DesignTokens.Colors as Brand
 import Dict exposing (Dict)
 import FeatherIcons
 import Game.BuildHistory as BuildHistory exposing (History)
+import Game.BuilderPad as BuilderPad exposing (GamepadRepeat, RepeatDir(..), RepeatSource(..))
 import Game.Gamepad as Gamepad
 import Game.Modal as Modal
 import Game.ModelPreview as ModelPreview
@@ -154,38 +155,9 @@ type alias Model =
     }
 
 
-type RepeatSource
-    = FromStick
-    | FromDPad
-
-
-type RepeatDir
-    = RepeatLeft
-    | RepeatRight
-    | RepeatUp
-    | RepeatDown
-
-
-type alias GamepadRepeat =
-    { source : RepeatSource
-    , dir : RepeatDir
-    , remaining : Float
-    }
-
-
 type YButtonState
     = YIdle
     | YHeld { usedChord : Bool }
-
-
-repeatInitialDelay : Float
-repeatInitialDelay =
-    0.32
-
-
-repeatInterval : Float
-repeatInterval =
-    0.11
 
 
 {-| Editor messages.
@@ -1188,7 +1160,7 @@ updateModel msg model =
             stay ( model, Cmd.none )
 
         CatalogFilterChanged query ->
-            ( { model | catalogFilter = query }, Cmd.none, Stay )
+            ( { model | catalogFilter = query, drawerCursor = 0 }, Cmd.none, Stay )
 
         SubmitPaste ->
             importPasted model
@@ -2474,13 +2446,20 @@ partCard model isActive file =
             String.replace ".dat" "" file
 
         cardAttrs =
-            if isActive then
+            (if isActive then
                 [ Attr.style "border" ("2px solid " ++ Brand.legoYellow)
                 , Attr.style "box-shadow" "0 0 8px rgba(250, 200, 10, 0.4)"
                 ]
 
-            else
+             else
                 []
+            )
+                ++ (if isActive && model.xboxConnected && model.activeTab == BuildBricksTab then
+                        [ BuilderPad.cursorAttribute ]
+
+                    else
+                        []
+                   )
     in
     PartCard.compactView
         { imageUrl = Dict.get (PartCard.thumbnailKey file model.colour) model.thumbnails
@@ -2884,46 +2863,50 @@ viewAllBricksDrawer model =
         , Attr.style "flex-shrink" "0"
         , Attr.style "height" (px (drawerHeight model catalogDrawerHeight))
         , Attr.style "box-sizing" "border-box"
-        , Attr.style "overflow-y" "auto"
+        , Attr.style "display" "flex"
+        , Attr.style "flex-direction" "column"
+        , Attr.style "gap" "10px"
+        , Attr.style "overflow" "hidden"
         , Attr.style "padding" "10px 12px"
         , Attr.style "border-radius" "12px"
         , Attr.style "border" "1px solid rgba(255, 255, 255, 0.12)"
         , Attr.style "background" "rgba(5, 19, 29, 0.96)"
         ]
-        [ div [ Attr.style "display" "flex", Attr.style "flex-direction" "column", Attr.style "gap" "12px" ]
-            [ div
-                [ Attr.style "position" "sticky"
-                , Attr.style "top" "0"
-                , Attr.style "z-index" "1"
-                , Attr.style "display" "flex"
-                , Attr.style "justify-content" "center"
-                , Attr.style "padding-bottom" "2px"
-                , Attr.style "background" "rgba(5, 19, 29, 0.96)"
-                ]
-                [ input
-                    [ Attr.type_ "search"
-                    , Attr.value model.catalogFilter
-                    , onInput CatalogFilterChanged
-                    , Attr.placeholder (tr lang "Filter by name or number" "Suodata nimellä tai numerolla")
-                    , Attr.attribute "aria-label" (tr lang "Filter bricks" "Suodata palikoita")
-                    , Attr.attribute "autocomplete" "off"
-                    , Attr.attribute "autocapitalize" "none"
-                    , Attr.attribute "spellcheck" "false"
-                    , Attr.style "width" "100%"
-                    , Attr.style "max-width" "280px"
-                    , Attr.style "box-sizing" "border-box"
-                    , Attr.style "padding" "8px 12px"
-                    , Attr.style "border-radius" "10px"
-                    , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
-                    , Attr.style "background" "rgba(15, 23, 42, 0.85)"
-                    , Attr.style "color" "#f8fafc"
-                    , Attr.style "font-size" "14px"
-                    ]
-                    []
-                ]
-            , div [ Attr.style "display" "flex", Attr.style "flex-direction" "column", Attr.style "gap" "16px" ]
-                renderedCategories
+        [ div
+            [ Attr.style "flex-shrink" "0"
+            , Attr.style "display" "flex"
+            , Attr.style "justify-content" "center"
             ]
+            [ input
+                [ Attr.type_ "search"
+                , Attr.value model.catalogFilter
+                , onInput CatalogFilterChanged
+                , Attr.placeholder (tr lang "Filter by name or number" "Suodata nimellä tai numerolla")
+                , Attr.attribute "aria-label" (tr lang "Filter bricks" "Suodata palikoita")
+                , Attr.attribute "autocomplete" "off"
+                , Attr.attribute "autocapitalize" "none"
+                , Attr.attribute "spellcheck" "false"
+                , Attr.style "width" "100%"
+                , Attr.style "max-width" "280px"
+                , Attr.style "box-sizing" "border-box"
+                , Attr.style "padding" "8px 12px"
+                , Attr.style "border-radius" "10px"
+                , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
+                , Attr.style "background" "rgba(15, 23, 42, 0.85)"
+                , Attr.style "color" "#f8fafc"
+                , Attr.style "font-size" "14px"
+                ]
+                []
+            ]
+        , div
+            [ Attr.style "flex" "1"
+            , Attr.style "min-height" "0"
+            , Attr.style "overflow-y" "auto"
+            , Attr.style "display" "flex"
+            , Attr.style "flex-direction" "column"
+            , Attr.style "gap" "16px"
+            ]
+            renderedCategories
         ]
 
 
@@ -3795,7 +3778,8 @@ tr lang en fi =
 cursorOutlineAttrs : Bool -> List (Html.Attribute msg)
 cursorOutlineAttrs isCursor =
     if isCursor then
-        [ Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
+        [ BuilderPad.cursorAttribute
+        , Attr.style "outline" ("3px solid " ++ Brand.legoYellow)
         , Attr.style "outline-offset" "2px"
         , Attr.style "box-shadow" "0 0 12px rgba(250, 200, 10, 0.5)"
         ]
@@ -3826,7 +3810,7 @@ setXboxConnected connected model =
 
 {-| Smoothly orbit and zoom the 3D car builder camera from the Xbox Right Stick
 and unselected `LT` / `RT` analog triggers, and repeat held `Left Stick` /
-`D-Pad` directions after `repeatInitialDelay`.
+`D-Pad` directions (see `Game.BuilderPad`).
 -}
 tickGamepad : Float -> Gamepad.State -> Model -> ( Model, Cmd Msg )
 tickGamepad dtSec pad model =
@@ -3890,99 +3874,19 @@ tickGamepad dtSec pad model =
             ( { camModel | gamepadRepeat = Nothing }, Cmd.none )
 
         else
-            case heldDirection pad of
+            let
+                ( nextRepeat, stepDir ) =
+                    BuilderPad.tick dtSec pad camModel.gamepadRepeat
+
+                repeated =
+                    { camModel | gamepadRepeat = nextRepeat }
+            in
+            case stepDir of
                 Just ( src, dir ) ->
-                    case camModel.gamepadRepeat of
-                        Just rep ->
-                            if rep.source == src && rep.dir == dir then
-                                if rep.remaining - dtSec <= 0 then
-                                    let
-                                        ( stepped, cmd ) =
-                                            applyDirectionStep src dir camModel
-                                    in
-                                    ( { stepped | gamepadRepeat = Just { rep | remaining = repeatInterval } }
-                                    , cmd
-                                    )
-
-                                else
-                                    ( { camModel | gamepadRepeat = Just { rep | remaining = rep.remaining - dtSec } }
-                                    , Cmd.none
-                                    )
-
-                            else
-                                ( { camModel | gamepadRepeat = Just { source = src, dir = dir, remaining = repeatInitialDelay } }
-                                , Cmd.none
-                                )
-
-                        Nothing ->
-                            ( { camModel | gamepadRepeat = Just { source = src, dir = dir, remaining = repeatInitialDelay } }
-                            , Cmd.none
-                            )
+                    applyDirectionStep src dir repeated
 
                 Nothing ->
-                    ( { camModel | gamepadRepeat = Nothing }, Cmd.none )
-
-
-heldDirection : Gamepad.State -> Maybe ( RepeatSource, RepeatDir )
-heldDirection pad =
-    if pad.dpadLeft then
-        Just ( FromDPad, RepeatLeft )
-
-    else if pad.dpadRight then
-        Just ( FromDPad, RepeatRight )
-
-    else if pad.dpadUp then
-        Just ( FromDPad, RepeatUp )
-
-    else if pad.dpadDown then
-        Just ( FromDPad, RepeatDown )
-
-    else if max (abs pad.leftX) (abs pad.leftY) >= 0.55 then
-        if abs pad.leftX >= abs pad.leftY then
-            if pad.leftX < 0 then
-                Just ( FromStick, RepeatLeft )
-
-            else
-                Just ( FromStick, RepeatRight )
-
-        else if pad.leftY < 0 then
-            Just ( FromStick, RepeatUp )
-
-        else
-            Just ( FromStick, RepeatDown )
-
-    else
-        Nothing
-
-
-edgeDirection : Gamepad.Edges -> Maybe ( RepeatSource, RepeatDir )
-edgeDirection edges =
-    if edges.dpadLeft then
-        Just ( FromDPad, RepeatLeft )
-
-    else if edges.dpadRight then
-        Just ( FromDPad, RepeatRight )
-
-    else if edges.dpadUp then
-        Just ( FromDPad, RepeatUp )
-
-    else if edges.dpadDown then
-        Just ( FromDPad, RepeatDown )
-
-    else if edges.stickLeft then
-        Just ( FromStick, RepeatLeft )
-
-    else if edges.stickRight then
-        Just ( FromStick, RepeatRight )
-
-    else if edges.stickUp then
-        Just ( FromStick, RepeatUp )
-
-    else if edges.stickDown then
-        Just ( FromStick, RepeatDown )
-
-    else
-        Nothing
+                    ( repeated, Cmd.none )
 
 
 categoryEntries : { titleEn : String, titleFi : String, partFiles : List String } -> List PartEntry
@@ -4013,7 +3917,27 @@ catalogCategoryStarts model =
 
 catalogCols : Model -> Int
 catalogCols model =
-    max 1 ((model.width - 40) // 118)
+    max 1 ((model.width - 34) // 118)
+
+
+{-| Number of matching parts in each non-empty catalog category, in drawer
+order, so controller `Up` / `Down` move within the category grids as drawn.
+-}
+catalogSectionSizes : Model -> List Int
+catalogSectionSizes model =
+    let
+        starts =
+            catalogCategoryStarts model
+    in
+    List.map2 (-) (List.drop 1 starts ++ [ List.length (allDrawerParts model) ]) starts
+
+
+{-| Columns of the saved-build and starter cards (`cardGridStyle`: 132 px
+cards with 10 px gaps).
+-}
+cardCols : Model -> Int
+cardCols model =
+    max 1 ((model.width - 22) // 142)
 
 
 stepIndex : Int -> Int -> Int -> Int
@@ -4285,52 +4209,15 @@ nudgeSelection dir model =
 applyDirectionStep : RepeatSource -> RepeatDir -> Model -> ( Model, Cmd Msg )
 applyDirectionStep source dir model =
     let
-        delta =
-            case dir of
-                RepeatLeft ->
-                    -1
-
-                RepeatRight ->
-                    1
-
-                RepeatUp ->
-                    -1
-
-                RepeatDown ->
-                    1
-
         onBase =
             baseSelected model
     in
     case model.activeTab of
         AllBricksTab ->
-            let
-                total =
-                    List.length (allDrawerParts model)
-
-                cursorDelta =
-                    case dir of
-                        RepeatLeft ->
-                            -1
-
-                        RepeatRight ->
-                            1
-
-                        RepeatUp ->
-                            -(catalogCols model)
-
-                        RepeatDown ->
-                            catalogCols model
-            in
-            ( { model | drawerCursor = stepIndex cursorDelta total model.drawerCursor }, Cmd.none )
+            ( { model | drawerCursor = BuilderPad.gridMove (catalogCols model) (catalogSectionSizes model) dir model.drawerCursor }, Cmd.none )
 
         BasesTab ->
-            let
-                total =
-                    List.length Editor.bases
-                        + List.length (BuildHistory.entries model.history)
-            in
-            ( { model | drawerCursor = stepIndex delta total model.drawerCursor }, Cmd.none )
+            ( { model | drawerCursor = BuilderPad.gridMove (cardCols model) [ List.length Editor.bases, List.length (BuildHistory.entries model.history) ] dir model.drawerCursor }, Cmd.none )
 
         BuildBricksTab ->
             case source of
@@ -4570,19 +4457,19 @@ handleGamepad pad edges model =
                         else if edges.a then
                             case actions |> List.drop (modBy (max 1 total) model0.drawerCursor) |> List.head of
                                 Just msg ->
-                                    update msg model0
+                                    update msg { model0 | gamepadRepeat = Nothing }
 
                                 Nothing ->
-                                    stay model0
+                                    stay { model0 | gamepadRepeat = Nothing }
 
                         else
-                            case edgeDirection edges of
+                            case BuilderPad.edgeDirection edges of
                                 Just ( src, dir ) ->
                                     let
                                         ( next, cmd ) =
                                             applyDirectionStep src dir model0
                                     in
-                                    ( { next | gamepadRepeat = Just { source = src, dir = dir, remaining = repeatInitialDelay } }, cmd, Stay )
+                                    ( { next | gamepadRepeat = BuilderPad.arm ( src, dir ) }, cmd, Stay )
 
                                 Nothing ->
                                     stay model0
@@ -4613,13 +4500,13 @@ handleGamepad pad edges model =
                                     stay model0
 
                         else
-                            case edgeDirection edges of
+                            case BuilderPad.edgeDirection edges of
                                 Just ( src, dir ) ->
                                     let
                                         ( next, cmd ) =
                                             applyDirectionStep src dir model0
                                     in
-                                    ( { next | gamepadRepeat = Just { source = src, dir = dir, remaining = repeatInitialDelay } }, cmd, Stay )
+                                    ( { next | gamepadRepeat = BuilderPad.arm ( src, dir ) }, cmd, Stay )
 
                                 Nothing ->
                                     stay model0
@@ -4628,7 +4515,7 @@ handleGamepad pad edges model =
                         let
                             chordTurn =
                                 if pad.y && Core.hasSelection model0.studio && not onBase then
-                                    case edgeDirection edges of
+                                    case BuilderPad.edgeDirection edges of
                                         Just ( _, RepeatLeft ) ->
                                             Just TurnLeft
 
@@ -4724,13 +4611,13 @@ handleGamepad pad edges model =
                                         stay model0
 
                                 else
-                                    case edgeDirection edges of
+                                    case BuilderPad.edgeDirection edges of
                                         Just ( src, dir ) ->
                                             let
                                                 ( next, cmd ) =
                                                     applyDirectionStep src dir model0
                                             in
-                                            ( { next | gamepadRepeat = Just { source = src, dir = dir, remaining = repeatInitialDelay } }, cmd, Stay )
+                                            ( { next | gamepadRepeat = BuilderPad.arm ( src, dir ) }, cmd, Stay )
 
                                         Nothing ->
                                             stay model0

@@ -1,6 +1,8 @@
 module Racer.Analyze exposing
     ( AnalyzedVehicle
+    , CarDebrisPart
     , CarMeshBundle
+    , CarSubAssembly(..)
     , DynamicSubMesh
     , FallbackCacheMode(..)
     , PlacementRecord
@@ -51,6 +53,8 @@ Takes a parsed LDraw `Document`, `PartCache`, and `PartIndex` and extracts:
 -}
 
 import Dict exposing (Dict)
+import Game.BrickModels as BrickModels
+import Game.BrickProps as BrickProps exposing (PropModel)
 import LDraw.Catalog as Catalog exposing (PartIndex)
 import LDraw.Colors as Colors
 import LDraw.Connectivity as Connectivity exposing (BoundingBox3D, ConnectionPoint, ConnectionType(..), PartConnectivity)
@@ -89,8 +93,33 @@ type alias DynamicSubMesh =
     }
 
 
+{-| Articulated sub-assembly that a constituent car placement moves with.
+-}
+type CarSubAssembly
+    = Chassis
+    | Bogie
+    | LeftKnuckle
+    | RightKnuckle
+    | SteeringWheel
+    | Wheel Int
+
+
+{-| One constituent LDraw part of a car for part-accurate crash debris: its
+catalog filename, resolved LDraw colour code, Y-up local-to-model matrix
+(`yUpFlip * p.matrix * yUpFlip`), and the sub-assembly it belongs to.
+-}
+type alias CarDebrisPart =
+    { file : String
+    , color : Int
+    , localToParent : Mat4
+    , subAssembly : CarSubAssembly
+    }
+
+
 {-| Sub-assembly meshes for rendering chassis, articulated bogies, spinning wheels,
-and cockpit steering wheel independently.
+and cockpit steering wheel independently, plus exact constituent part specs
+(`debrisParts`) and fallback prop models (`fallbackPartModels`) for offline or
+MPD-inline parts not present in the catalog cache.
 -}
 type alias CarMeshBundle =
     { chassis : Scene
@@ -100,6 +129,8 @@ type alias CarMeshBundle =
     , wheelMeshes : List { wheel : WheelSpec, scene : Scene }
     , steeringWheel : Maybe DynamicSubMesh
     , debrisColors : List { r : Float, g : Float, b : Float }
+    , debrisParts : List CarDebrisPart
+    , fallbackPartModels : Dict String PropModel
     , carBoundsRadiusLdu : Float
     }
 
@@ -374,8 +405,11 @@ analyzeDocumentWithMode mode title doc rawCache partIndex =
             , modelToCarMatrix = modelToCarMatrix
             }
 
-        meshes =
+        rawMeshes =
             buildVehicleScenes cache spec placements carWheelsWithSteer wheelMeshesData
+
+        meshes =
+            { rawMeshes | fallbackPartModels = buildFallbackPartModels rawCache cache placements }
     in
     { spec = spec
     , meshes = meshes
@@ -518,6 +552,79 @@ buildVehicleScenes cache spec placements wheels _ =
                 )
                 wheels
 
+        wheelIndexByPlacementId =
+            wheels
+                |> List.indexedMap
+                    (\idx w ->
+                        List.map (\pid -> ( pid, idx )) w.placementIds
+                    )
+                |> List.concat
+                |> Dict.fromList
+
+        bogieOnlyIds =
+            case spec.steering of
+                TurntableBogie b ->
+                    Set.diff (Set.fromList b.bogiePlacementIds) wheelIds
+
+                _ ->
+                    Set.empty
+
+        leftKnuckleOnlyIds =
+            case spec.steering of
+                TwinKnuckle k ->
+                    Set.diff (Set.fromList k.leftPlacementIds) wheelIds
+
+                _ ->
+                    Set.empty
+
+        rightKnuckleOnlyIds =
+            case spec.steering of
+                TwinKnuckle k ->
+                    Set.diff (Set.fromList k.rightPlacementIds) wheelIds
+
+                _ ->
+                    Set.empty
+
+        hasSteeringWheelSub =
+            steeringWheel /= Nothing
+
+        classifySubAssembly pid =
+            case Dict.get pid wheelIndexByPlacementId of
+                Just wheelIdx ->
+                    Wheel wheelIdx
+
+                Nothing ->
+                    if hasSteeringWheelSub && Set.member pid steeringWheelIdSet then
+                        SteeringWheel
+
+                    else if Set.member pid bogieOnlyIds then
+                        Bogie
+
+                    else if Set.member pid leftKnuckleOnlyIds then
+                        LeftKnuckle
+
+                    else if Set.member pid rightKnuckleOnlyIds then
+                        RightKnuckle
+
+                    else
+                        Chassis
+
+        debrisParts =
+            List.map
+                (\p ->
+                    { file = p.part
+                    , color =
+                        if p.color == 16 || p.color == -1 then
+                            15
+
+                        else
+                            p.color
+                    , localToParent = Mat4.mul yUpFlip (Mat4.mul p.matrix yUpFlip)
+                    , subAssembly = classifySubAssembly p.id
+                    }
+                )
+                placements
+
         debrisColors =
             sampleColors placements
 
@@ -534,8 +641,46 @@ buildVehicleScenes cache spec placements wheels _ =
     , wheelMeshes = wheelMeshes
     , steeringWheel = steeringWheel
     , debrisColors = debrisColors
+    , debrisParts = debrisParts
+    , fallbackPartModels = Dict.empty
     , carBoundsRadiusLdu = radiusLdu
     }
+
+
+buildFallbackPartModels : PartCache -> PartCache -> List Placement -> Dict String PropModel
+buildFallbackPartModels rawCache effectiveCache placements =
+    let
+        uniqueParts =
+            placements
+                |> List.map .part
+                |> Set.fromList
+                |> Set.toList
+
+        detailOpts =
+            { flipYZ = True
+            , trackInherit = True
+            , studs = Geometry.FullStuds
+            , includeHollows = True
+            , includeLines = False
+            , includeConditionals = False
+            }
+    in
+    List.foldl
+        (\partName acc ->
+            case ( Dict.get partName rawCache, Dict.get partName effectiveCache ) of
+                ( Just (Loaded _), _ ) ->
+                    acc
+
+                ( _, Just (Loaded _) ) ->
+                    Dict.insert partName
+                        (BrickProps.buildWith detailOpts (BrickModels.singlePart partName) effectiveCache)
+                        acc
+
+                _ ->
+                    acc
+        )
+        Dict.empty
+        uniqueParts
 
 
 
