@@ -1,4 +1,4 @@
-module Main exposing (Flags, Model, Msg(..), Page(..), continueSoloHash, init, main, update)
+module Main exposing (Flags, Model, Msg(..), Page(..), connectionOverlay, continueSoloHash, init, main, update)
 
 {-| Top-level Elm Architecture entry point for Brick Racer (`brick-racer`).
 
@@ -2156,7 +2156,9 @@ handleGamepadUpdate raw model =
 
 {-| The connection banner's buttons on the first controller
 (`Racer.Connection.padAction`): Continue solo, or the page's own way out of
-the room (the garage leaves the room, the race goes back to the menu).
+the room (the garage leaves the room, the race and the results go back to
+the menu). The car editor's banner has no Leave and no controller hints, so
+the editor keeps its controller.
 -}
 connectionPadMsg : Model -> Gamepad.Edges -> Maybe Msg
 connectionPadMsg model edges =
@@ -2167,10 +2169,16 @@ connectionPadMsg model edges =
         ( Just RacerConnection.PadContinueSolo, RacePage _ ) ->
             Just ContinueSolo
 
+        ( Just RacerConnection.PadContinueSolo, FinishLeaderboardPage _ ) ->
+            Just ContinueSolo
+
         ( Just RacerConnection.PadLeave, SetupPage _ ) ->
             Just LeaveMultiplayerRoom
 
         ( Just RacerConnection.PadLeave, RacePage _ ) ->
+            Just BackToMenu
+
+        ( Just RacerConnection.PadLeave, FinishLeaderboardPage _ ) ->
             Just BackToMenu
 
         _ ->
@@ -5402,13 +5410,16 @@ continueSoloHash model =
             Just (Ingest.encodeRaceHash model.map (getGarageDoc model))
 
 
-{-| The room connection banner (`Game.MultiplayerUI.viewConnectionBanner`:
+{-| The room connection banner (`Game.MultiplayerUI.viewConnectionBannerWith`:
 the host lost, reconnecting, a takeover, a change of host) over the whole
-screen; `onLeave` is the page's own way out of the room. Its layer lets the
-page underneath take every touch but the banner's buttons, which show their
-controller buttons while a controller is connected.
+screen; `onLeave` is the page's own way out of the room, or `Nothing` on a
+page where leaving and continuing solo are the same (the car editor): its
+banner then offers only Continue solo. Its layer lets the page underneath
+take every touch but the banner's buttons, which show their controller
+buttons while a controller is connected on the pages whose controller
+answers them (`connectionPadMsg`).
 -}
-connectionOverlay : Model -> Msg -> Html Msg
+connectionOverlay : Model -> Maybe Msg -> Html Msg
 connectionOverlay model onLeave =
     let
         padHints =
@@ -5425,23 +5436,36 @@ connectionOverlay model onLeave =
         , Attr.style "pointer-events" "none"
         , Attr.attribute "data-testid" "connection-banner"
         ]
-        [ MultiplayerUI.viewConnectionBannerWithHints
-            (case model.page of
-                -- The buttons `connectionPadMsg` reads, on the pages that read them.
-                SetupPage _ ->
-                    padHints
+        [ MultiplayerUI.viewConnectionBannerWith
+            { hints =
+                case model.page of
+                    -- The buttons `connectionPadMsg` reads, on the pages that read them.
+                    SetupPage _ ->
+                        padHints
 
-                RacePage _ ->
-                    padHints
+                    RacePage _ ->
+                        padHints
 
-                _ ->
-                    Nothing
-            )
+                    FinishLeaderboardPage _ ->
+                        padHints
+
+                    BuildPage _ ->
+                        Nothing
+            , showLeave =
+                case onLeave of
+                    Just _ ->
+                        True
+
+                    Nothing ->
+                        False
+            }
             { connection = RacerConnection.forBanner model.nowMs model.connection
             , nowMs = model.nowMs
             , labels = RI18n.connectionLabels model.language
             , onContinueSolo = ContinueSolo
-            , onLeave = onLeave
+
+            -- Never sent while `showLeave` is False.
+            , onLeave = Maybe.withDefault ContinueSolo onLeave
             }
         ]
 
@@ -5527,7 +5551,7 @@ view model =
                     , onMouseUp = CamMouseUp
                     , onWheel = CamWheel
                     }
-                , connectionOverlay model LeaveMultiplayerRoom
+                , connectionOverlay model (Just LeaveMultiplayerRoom)
                 ]
 
         RacePage race ->
@@ -5656,7 +5680,7 @@ view model =
                         , remoteCar = remoteCarLook model
                         , connection = model.connection
                         , reconnectingLabel = RI18n.seatReconnectingLabel model.language
-                        , connectionBanner = connectionOverlay model BackToMenu
+                        , connectionBanner = connectionOverlay model (Just BackToMenu)
                         }
                         { key = GraphicsLoss.canvasKey "race-canvas" race.graphics
                         , canvasAttrs = Race.graphicsEvents { onLost = GraphicsLost, onRestored = GraphicsRestored }
@@ -5686,7 +5710,7 @@ view model =
         BuildPage build ->
             div []
                 [ Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2) build))
-                , connectionOverlay model ContinueSolo
+                , connectionOverlay model Nothing
                 ]
 
         FinishLeaderboardPage res ->
@@ -5710,7 +5734,7 @@ view model =
                     , onInspectGarage = InspectInGarage
                     , onBackToMenu = BackToMenu
                     }
-                , connectionOverlay model BackToMenu
+                , connectionOverlay model (Just BackToMenu)
                 ]
 
 

@@ -10,6 +10,7 @@ taken over loses them.
 import Expect
 import Game.Gamepad as Gamepad
 import Game.Multiplayer as Multiplayer exposing (ConnectionState(..), Role(..), RoleChange(..))
+import Html.Attributes as Attr
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Main
@@ -17,6 +18,8 @@ import Pages.Garage as Garage
 import Racer.Connection as RacerConnection exposing (PadAction(..))
 import Racer.Types exposing (RaceMode(..))
 import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
 import Time
 
 
@@ -125,6 +128,58 @@ edgesWith f =
     f Gamepad.noEdges
 
 
+{-| The solo race from the garage's default car, its room then losing its host.
+-}
+raceHostLost : Main.Model
+raceHostLost =
+    initModel
+        |> step Main.GarageToRace
+        |> step (Main.MultiplayerConnectionChanged hostLostJson)
+
+
+{-| The results of a race, its room then losing its host.
+-}
+resultsHostLost : Main.Model
+resultsHostLost =
+    case (step Main.GarageToRace initModel).page of
+        Main.RacePage race ->
+            initModel
+                |> step
+                    (Main.ShowLeaderboardPage
+                        { document = race.document
+                        , title = race.title
+                        , vehicle = race.vehicle
+                        , meshes = race.meshes
+                        , map = race.track.config.map
+                        , finishTimeS = 42
+                        , topSpeedKmh = 30
+                        , finalIntegrityPct = 100
+                        , splitTimes = []
+                        , isNewBest = False
+                        }
+                    )
+                |> step (Main.MultiplayerConnectionChanged hostLostJson)
+
+        _ ->
+            initModel
+
+
+pageName : Main.Model -> String
+pageName model =
+    case model.page of
+        Main.SetupPage _ ->
+            "setup"
+
+        Main.RacePage _ ->
+            "race"
+
+        Main.FinishLeaderboardPage _ ->
+            "results"
+
+        Main.BuildPage _ ->
+            "build"
+
+
 roleOf : Main.Model -> Maybe Role
 roleOf model =
     Maybe.map .role model.multiplayer
@@ -192,7 +247,7 @@ suite =
                         , RacerConnection.padAction lost (edgesWith (\e -> { e | a = True, b = True }))
                         )
                         ( Just PadContinueSolo, Just PadLeave, Nothing )
-            , test "only Back leaves while the room is taken over, nothing when all is well" <|
+            , test "Start continues solo and Back leaves while the room is taken over, nothing when all is well" <|
                 \_ ->
                     let
                         migrating =
@@ -203,10 +258,10 @@ suite =
                     in
                     Expect.equal
                         ( RacerConnection.padAction migrating (edgesWith (\e -> { e | start = True }))
-                        , RacerConnection.padAction migrating startAndBack
+                        , RacerConnection.padAction migrating (edgesWith (\e -> { e | back = True }))
                         , RacerConnection.padAction Multiplayer.emptyConnection startAndBack
                         )
-                        ( Nothing, Just PadLeave, Nothing )
+                        ( Just PadContinueSolo, Just PadLeave, Nothing )
             ]
         , describe "Main"
             [ test "the page starts with no connection" <|
@@ -272,6 +327,76 @@ suite =
                 \_ ->
                     (press (\p -> { p | start = True }) initModel).garageHelpOpen
                         |> Expect.equal True
+            , test "Start on a controller continues the race solo while the host is lost" <|
+                \_ ->
+                    let
+                        model =
+                            press (\p -> { p | start = True }) raceHostLost
+                    in
+                    Expect.equal ( pageName raceHostLost, pageName model, ( model.playMode, model.raceMode ) )
+                        ( "race", "race", ( Garage.SoloPlay, SinglePlayer ) )
+            , test "Back on a controller leaves the race for the menu while the host is lost" <|
+                \_ ->
+                    pageName (press (\p -> { p | back = True }) raceHostLost)
+                        |> Expect.equal "setup"
+            , test "Start on a controller does not touch the play mode when all is well" <|
+                \_ ->
+                    let
+                        racing =
+                            step Main.GarageToRace initModel
+
+                        model =
+                            press (\p -> { p | start = True }) racing
+                    in
+                    Expect.equal model.playMode racing.playMode
+            , test "Start on the results continues solo while the host is lost, not a new race" <|
+                \_ ->
+                    let
+                        model =
+                            press (\p -> { p | start = True }) resultsHostLost
+                    in
+                    Expect.equal ( pageName resultsHostLost, pageName model, model.playMode )
+                        ( "results", "results", Garage.SoloPlay )
+            , test "Back on the results goes to the menu while the host is lost" <|
+                \_ ->
+                    pageName (press (\p -> { p | back = True }) resultsHostLost)
+                        |> Expect.equal "setup"
+            , test "the results banner shows the controller buttons" <|
+                \_ ->
+                    resultsHostLost
+                        |> step (Main.GamepadUpdated connectedPad)
+                        |> (\m -> Main.connectionOverlay m (Just Main.BackToMenu))
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ Query.has [ Selector.attribute (Attr.attribute "data-xbox-hint" "Start") ]
+                            , Query.has [ Selector.attribute (Attr.attribute "data-xbox-hint" "View") ]
+                            ]
+            , test "the car editor's banner offers only Continue solo" <|
+                \_ ->
+                    let
+                        editor =
+                            hostLost |> step Main.OpenBuilder
+
+                        banner =
+                            Query.fromHtml (Main.connectionOverlay editor Nothing)
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (pageName editor) "build"
+                        , \b -> Query.has [ Selector.text "Continue solo" ] b
+                        , \b -> Query.hasNot [ Selector.text "Leave Room" ] b
+                        , \b -> Query.findAll [ Selector.tag "button" ] b |> Query.count (Expect.equal 1)
+                        ]
+                        banner
+            , test "the car editor's banner Continue solo stays in the editor" <|
+                \_ ->
+                    let
+                        editor =
+                            step Main.OpenBuilder hostLost
+
+                        solo =
+                            step Main.ContinueSolo editor
+                    in
+                    Expect.equal ( pageName solo, solo.playMode ) ( "build", Garage.SoloPlay )
             , test "leaving the room clears the connection and the room" <|
                 \_ ->
                     let

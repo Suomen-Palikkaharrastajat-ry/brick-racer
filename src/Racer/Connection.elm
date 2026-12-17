@@ -68,9 +68,8 @@ type PadAction
 
 
 {-| The banner's buttons on a controller while they show: Start (Menu) is
-Continue solo while the host is lost, Back (View) is Leave while the host is
-lost or the room is being taken over. A and B stay the driving and menu
-controls.
+Continue solo and Back (View) is Leave while the host is lost or the room is
+being taken over. A and B stay the driving and menu controls.
 -}
 padAction : Connection -> Gamepad.Edges -> Maybe PadAction
 padAction connection edges =
@@ -86,7 +85,10 @@ padAction connection edges =
                 Nothing
 
         Migrating ->
-            if edges.back then
+            if edges.start then
+                Just PadContinueSolo
+
+            else if edges.back then
                 Just PadLeave
 
             else
