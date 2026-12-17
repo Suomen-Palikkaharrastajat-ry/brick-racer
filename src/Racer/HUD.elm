@@ -312,10 +312,15 @@ viewCrashOverlay lang { timer } _ =
             , Attr.style "background" "rgba(5, 19, 29, 0.92)"
             , Attr.style "border-color" Brand.red
             ]
-            [ div [ Tw.classes [ Tw.hud_toast_text, Tw.font_extrabold ], Attr.style "color" "#f87171" ]
-                [ text (RI18n.crashHeadline lang) ]
-            , div [ Tw.classes [ Tw.hud_toast_text, Tw.font_bold ], Attr.style "color" "#fef08a" ]
-                [ text (String.fromFloat (toFloat (round (max 0 timer * 10)) / 10.0) ++ " s") ]
+            -- Relative to `hud-toast-text` (18 px on a phone): 1.33em keeps
+            -- the former text-2xl (24 px) headline and 1.1em the former
+            -- text-xl (20 px) timer on phones, still scaling up on desktop.
+            [ div [ Tw.classes [ Tw.hud_toast_text, Tw.flex, Tw.flex_col, Tw.gap Th.s3 ] ]
+                [ div [ Tw.classes [ Tw.font_extrabold ], Attr.style "font-size" "1.33em", Attr.style "color" "#f87171" ]
+                    [ text (RI18n.crashHeadline lang) ]
+                , div [ Tw.classes [ Tw.font_bold ], Attr.style "font-size" "1.1em", Attr.style "color" "#fef08a" ]
+                    [ text (String.fromFloat (toFloat (round (max 0 timer * 10)) / 10.0) ++ " s") ]
+                ]
             ]
         ]
 
