@@ -116,7 +116,11 @@ noticeBox children =
         , Attr.attribute "data-testid" "graphics-notice"
         ]
         [ div
-            [ Tw.classes [ Tw.flex, Tw.flex_col, Tw.items_center, Tw.gap Th.s3, Tw.px Th.s4, Tw.py Th.s3, Tw.rounded_xl, Tw.text_sm, Tw.font_bold, Tw.text_simple Th.white ]
+            [ Tw.classes [ Tw.flex, Tw.flex_col, Tw.items_center, Tw.rounded_xl, Tw.hud_notice_text, Tw.font_bold, Tw.text_simple Th.white ]
+
+            -- Sized with the screen (`Game.HudScale`), the rest with its text.
+            , Attr.style "gap" "0.75em"
+            , Attr.style "padding" "0.75em 1em"
             , Attr.style "background" "rgba(15, 23, 42, 0.88)"
             ]
             children

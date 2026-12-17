@@ -18,6 +18,7 @@ countdown, crash, exit and fallback touch prompts.
 import Char
 import DesignTokens.Colors as Brand
 import FeatherIcons
+import Game.HudScale as HudScale
 import Game.MapParams as Map exposing (MapParams)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, span, text)
@@ -122,6 +123,10 @@ viewHudOverlayWith slots data actions =
         [ Attr.attribute "data-testid" "hud-overlay"
         , Tw.classes
             [ Tw.absolute
+
+            -- The size container its notices measure (`Game.HudScale`): each
+            -- view of a split screen sizes its own.
+            , Tw.hud_scope
             , Tw.pointer_events_none
             , Tw.flex
             , Tw.flex_col
@@ -267,7 +272,11 @@ viewCrashOrAlert data actions =
                 Just alert ->
                     [ div [ Tw.classes [ Tw.flex, Tw.flex_col, Tw.items_center, Tw.mt Th.s2 ] ]
                         [ div
-                            [ Tw.classes [ Tw.px Th.s5, Tw.py Th.s2, Tw.rounded_xl, Tw.border, Tw.text_center ]
+                            [ Attr.attribute "data-testid" "hud-alert"
+
+                            -- Sized with the race view (`Game.HudScale`), the padding with its title.
+                            , Tw.classes [ Tw.hud_toast_text, Tw.rounded_xl, Tw.border, Tw.text_center ]
+                            , Attr.style "padding" "0.35em 1.1em"
                             , Attr.style "background" "rgba(15, 23, 42, 0.8)"
                             , Attr.style "border-color"
                                 (if alert.positive then
@@ -277,10 +286,10 @@ viewCrashOrAlert data actions =
                                     "#f59e0b"
                                 )
                             ]
-                            [ div [ Tw.classes [ Tw.text_lg, Tw.font_bold, Tw.text_simple Th.white ] ] [ text alert.title ]
+                            [ div [ Tw.classes [ Tw.font_bold, Tw.text_simple Th.white ] ] [ text alert.title ]
                             , case alert.subtitle of
                                 Just s ->
-                                    div [ Tw.classes [ Tw.text_xs ], Attr.style "color" "#cbd5e1" ] [ text s ]
+                                    div [ Tw.classes [ Tw.hud_notice_text ], Attr.style "color" "#cbd5e1" ] [ text s ]
 
                                 Nothing ->
                                     text ""
@@ -303,9 +312,9 @@ viewCrashOverlay lang { timer } _ =
             , Attr.style "background" "rgba(5, 19, 29, 0.92)"
             , Attr.style "border-color" Brand.red
             ]
-            [ div [ Tw.classes [ Tw.text_n2xl, Tw.font_extrabold ], Attr.style "color" "#f87171" ]
+            [ div [ Tw.classes [ Tw.hud_toast_text, Tw.font_extrabold ], Attr.style "color" "#f87171" ]
                 [ text (RI18n.crashHeadline lang) ]
-            , div [ Tw.classes [ Tw.text_xl, Tw.font_bold ], Attr.style "color" "#fef08a" ]
+            , div [ Tw.classes [ Tw.hud_toast_text, Tw.font_bold ], Attr.style "color" "#fef08a" ]
                 [ text (String.fromFloat (toFloat (round (max 0 timer * 10)) / 10.0) ++ " s") ]
             ]
         ]
@@ -1098,15 +1107,16 @@ viewSteerBrakeIndicator lang active =
         , Tw.classes
             [ Tw.flex
             , Tw.items_center
-            , Tw.gap Th.s1
-            , Tw.px Th.s3
-            , Tw.py Th.s1
             , Tw.rounded_full
             , Tw.font_bold
-            , Tw.text_sm
+            , Tw.hud_notice_text
             , Tw.text_simple Th.white
             , Tw.pointer_events_none
             ]
+
+        -- Sized with the race view (`Game.HudScale`), the rest with its text.
+        , Attr.style "gap" "0.3em"
+        , Attr.style "padding" "0.3em 0.9em"
         , Attr.style "background" "rgba(220, 38, 38, 0.85)"
         , Attr.style "visibility"
             (if active then
@@ -1116,6 +1126,6 @@ viewSteerBrakeIndicator lang active =
                 "hidden"
             )
         ]
-        [ FeatherIcons.octagon |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml []
+        [ HudScale.icon "" FeatherIcons.octagon
         , span [] [ text (RI18n.steerBrakeLabel lang) ]
         ]

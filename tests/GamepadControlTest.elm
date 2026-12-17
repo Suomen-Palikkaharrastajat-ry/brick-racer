@@ -879,6 +879,81 @@ xboxUiAndMenuSuite =
                             |> Query.count (Expect.equal 2)
                     ]
                     ()
+        , test "Race HUD notices scale with each race view (Game.HudScale)" <|
+            \_ ->
+                let
+                    base =
+                        baseHudData False
+
+                    alerting =
+                        HUD.viewHudOverlay
+                            { base | hudAlert = Just { title = "Checkpoint!", subtitle = Just "+1.2 s", positive = True, timer = 1 } }
+                            hudActions
+                            |> Query.fromHtml
+
+                    braking =
+                        HUD.viewHudOverlay { base | showTouchControls = True, steerBrakeActive = True } hudActions
+                            |> Query.fromHtml
+                            |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "hud-steer-brake") ]
+
+                    splitView =
+                        Race.view
+                            (TerrainMesh.buildTrackRenderBundle testTrack)
+                            testTrack
+                            analyzed.spec
+                            analyzed.meshes
+                            Scenery.empty
+                            emptyMesh
+                            testPhysics
+                            []
+                            (RacerCamera.initRaceCamera 720 testPhysics analyzed.spec)
+                            1280
+                            720
+                            base
+                            hudActions
+                            (Just
+                                { p2Spec = analyzed.spec
+                                , p2Meshes = analyzed.meshes
+                                , p2Physics = testPhysics
+                                , p2Camera = RacerCamera.initRaceCamera 720 testPhysics analyzed.spec
+                                , p2HudData = base
+                                }
+                            )
+                            Nothing
+                            { onStartCountdown = NoOp
+                            , onCopyShareLink = NoOp
+                            , remoteCar = \_ -> Nothing
+                            , connection = Multiplayer.emptyConnection
+                            , reconnectingLabel = ""
+                            , connectionBanner = Html.text ""
+                            }
+                            { key = "race-canvas"
+                            , canvasAttrs = []
+                            }
+                in
+                Expect.all
+                    [ \_ -> Query.has [ Selector.attribute (Attr.attribute "data-testid" "hud-overlay"), Selector.class "hud-scope" ] alerting
+                    , \_ ->
+                        alerting
+                            |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "hud-alert") ]
+                            |> Query.has [ Selector.class "hud-toast-text" ]
+                    , \_ ->
+                        alerting
+                            |> Query.findAll [ Selector.class "hud-notice-text", Selector.text "+1.2 s" ]
+                            |> Query.count (Expect.equal 1)
+                    , \_ -> Query.has [ Selector.class "hud-notice-text" ] braking
+                    , -- `HudScale.icon` (class hud-icon, which elm-test's class
+                      -- selectors cannot see on an SVG) hides it from screen readers.
+                      \_ ->
+                        braking
+                            |> Query.findAll [ Selector.tag "svg", Selector.attribute (Attr.attribute "aria-hidden" "true") ]
+                            |> Query.count (Expect.equal 1)
+                    , \_ ->
+                        Query.fromHtml splitView
+                            |> Query.findAll [ Selector.class "hud-scope" ]
+                            |> Query.count (Expect.equal 2)
+                    ]
+                    ()
         , test "Results screen renders Xbox action badges when connected" <|
             \_ ->
                 let

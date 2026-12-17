@@ -148,7 +148,7 @@ view data actions =
                 ]
             , if data.shareCopiedNotice then
                 div
-                    [ Tw.classes [ Tw.text_xs, Tw.px Th.s3, Tw.py Th.s1_dot_5, Tw.rounded_lg ]
+                    [ Tw.classes [ Tw.hud_notice_text, Tw.px Th.s3, Tw.py Th.s1_dot_5, Tw.rounded_lg ]
                     , Attr.style "background" "rgba(34, 197, 94, 0.2)"
                     , Attr.style "color" "#86efac"
                     ]
