@@ -27,7 +27,7 @@ import Component.Navbar as Navbar
 import DesignTokens.Colors as Brand
 import FeatherIcons exposing (Icon)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
-import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState)
+import Game.Multiplayer as Multiplayer exposing (Connection, Role(..), RoomState)
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, input, span, text)
 import Html.Attributes as Attr
@@ -130,6 +130,7 @@ type alias GarageViewData =
     , audioMuted : Bool
     , roomCode : String
     , multiplayer : Maybe RoomState
+    , connection : Connection
     , shareCopiedNotice : Bool
     , baseUrl : String
     , activeSlot : PlayerSlot
@@ -1120,15 +1121,41 @@ viewMultiplayerLobby data actions room =
           div [ Tw.classes [ Tw.flex, Tw.flex_col, Tw.items_center, Tw.gap Th.s1_dot_5, Tw.w_full ], Attr.style "max-width" "24rem" ]
             (List.map
                 (\p ->
+                    let
+                        -- A player who dropped out keeps its seat for a
+                        -- minute: greyed, "reconnecting…", until it is back.
+                        connected =
+                            Multiplayer.seatConnected data.connection p.slot
+                    in
                     div
                         [ Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_between, Tw.px Th.s3, Tw.py Th.s1_dot_5, Tw.rounded_lg, Tw.border, Tw.w_full ]
                         , Attr.style "background" "rgba(15, 23, 42, 0.7)"
                         , Attr.style "border-color" "rgba(255, 255, 255, 0.1)"
+                        , Attr.style "opacity"
+                            (if connected then
+                                "1"
+
+                             else
+                                "0.5"
+                            )
+                        , Attr.attribute "data-connected"
+                            (if connected then
+                                "true"
+
+                             else
+                                "false"
+                            )
                         ]
                         [ div [ Tw.classes [ Tw.flex, Tw.items_center, Tw.gap Th.s2 ] ]
                             [ span [ Tw.classes [ Tw.text_xs, Tw.font_mono, Tw.font_bold ], Attr.style "color" Brand.legoYellow ]
                                 [ text ("#" ++ String.fromInt p.slot) ]
                             , span [ Tw.classes [ Tw.text_xs, Tw.font_semibold ] ] [ text p.name ]
+                            , if connected then
+                                text ""
+
+                              else
+                                span [ Tw.classes [ Tw.text_xs, Tw.italic ], Attr.style "color" "#94a3b8" ]
+                                    [ text (RI18n.seatReconnectingLabel lang) ]
                             ]
                         , span
                             [ Tw.classes [ Tw.text_xs ]

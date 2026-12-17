@@ -21,7 +21,8 @@ import Game.FrameGuard as FrameGuard exposing (FrameGuard)
 import Game.Gamepad as Gamepad
 import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
-import Game.Multiplayer as Multiplayer exposing (Role(..), RoomState, RoomStatus(..))
+import Game.Multiplayer as Multiplayer exposing (Connection, Role(..), RoomState, RoomStatus(..))
+import Game.MultiplayerUI as MultiplayerUI
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
 import Game.Quality as Quality exposing (QualityTier(..))
@@ -46,6 +47,7 @@ import Ports
 import Racer.Analyze as Analyze exposing (CarMeshBundle)
 import Racer.Audio as Audio
 import Racer.Camera as RacerCamera
+import Racer.Connection as RacerConnection
 import Racer.Course as Course
 import Racer.CoursePreview as CoursePreview exposing (CoursePreview)
 import Racer.Debris as Debris exposing (DebrisPiece)
@@ -84,6 +86,7 @@ import Render.Camera as Camera exposing (Camera)
 import Set exposing (Set)
 import Studio.PartIndex as PartIndex
 import Task
+import Time
 import Viewport.Shortcuts as Shortcuts
 import WebGL
 
@@ -297,6 +300,11 @@ type alias Model =
     , playMode : Garage.PlayMode
     , roomCodeInput : String
     , multiplayer : Maybe RoomState
+    , -- How this page is connected to its room (resilient rooms): the
+      -- banner over the race and the garage reads it.
+      connection : Connection
+    , -- The time now (ms) while the banner counts down to a deadline.
+      nowMs : Float
     , baseUrl : String
     , remoteCars : Dict String (Maybe RemoteCar)
     , customCar : Maybe { title : String, document : Document }
@@ -371,6 +379,9 @@ type Msg
     | JoinMultiplayer String
     | RoomCodeChanged String
     | MultiplayerRoomChanged Decode.Value
+    | MultiplayerConnectionChanged Decode.Value
+    | ContinueSolo
+    | ConnectionClock Time.Posix
     | MultiplayerError String
     | MultiplayerVehicleLoaded { id : String, payload : String }
     | StartMultiplayerCountdown
@@ -589,6 +600,8 @@ init flags =
                 , playMode = Garage.SoloPlay
                 , roomCodeInput = ""
                 , multiplayer = Nothing
+                , connection = Multiplayer.emptyConnection
+                , nowMs = 0
                 , baseUrl = flags.baseUrl
                 , remoteCars = Dict.empty
                 , customCar = Nothing
@@ -1150,10 +1163,10 @@ updateRace msg model =
                     -- Left the room (or never in one): the menu and race hold none.
                     case model.page of
                         RacePage race ->
-                            ( { model | page = RacePage { race | multiplayer = Nothing }, multiplayer = Nothing }, Cmd.none )
+                            ( { model | page = RacePage { race | multiplayer = Nothing }, multiplayer = Nothing, connection = Multiplayer.emptyConnection }, Cmd.none )
 
                         _ ->
-                            ( { model | multiplayer = Nothing }, Cmd.none )
+                            ( { model | multiplayer = Nothing, connection = Multiplayer.emptyConnection }, Cmd.none )
 
                 RacerRoom.InRoom room ->
                     case model.page of
@@ -1215,6 +1228,18 @@ updateRace msg model =
 
                 RacerRoom.Unreadable ->
                     ( model, Cmd.none )
+
+        MultiplayerConnectionChanged raw ->
+            ( { model | connection = RacerConnection.fromPort raw model.connection }, Cmd.none )
+
+        ContinueSolo ->
+            -- Leave the room but stay on this page: the room state of no room
+            -- that answers (`MultiplayerRoomChanged`, `NoRoom`) turns the race
+            -- into a solo race and the lobby back into the menu.
+            ( model, GamePorts.leaveMultiplayerRoom () )
+
+        ConnectionClock now ->
+            ( { model | nowMs = toFloat (Time.posixToMillis now) }, Cmd.none )
 
         MultiplayerError err ->
             ( { model | pasteError = Just err }, Cmd.none )
@@ -5257,6 +5282,12 @@ subscriptions model =
         , GamePorts.gamepadState GamepadUpdated
         , GamePorts.fullscreenChanged FullscreenChanged
         , GamePorts.multiplayerRoomStateChanged MultiplayerRoomChanged
+        , GamePorts.multiplayerConnectionChanged MultiplayerConnectionChanged
+        , if RacerConnection.needsClock model.connection then
+            Time.every 250 ConnectionClock
+
+          else
+            Sub.none
         , GamePorts.multiplayerError MultiplayerError
         , GamePorts.multiplayerVehicleLoaded MultiplayerVehicleLoaded
         , GamePorts.qrCodeScanned QrCodeScanned
@@ -5293,6 +5324,30 @@ keyEventDecoder =
         (Decode.oneOf [ Decode.at [ "target", "isContentEditable" ] Decode.bool, Decode.succeed False ])
 
 
+{-| The room connection banner (`Game.MultiplayerUI.viewConnectionBanner`:
+the host lost, reconnecting, a takeover, a change of host) over the whole
+screen; `onLeave` is the page's own way out of the room. Its layer lets the
+page underneath take every touch but the banner's buttons.
+-}
+connectionOverlay : Model -> Msg -> Html Msg
+connectionOverlay model onLeave =
+    div
+        [ Attr.style "position" "fixed"
+        , Attr.style "inset" "0"
+        , Attr.style "z-index" "40"
+        , Attr.style "pointer-events" "none"
+        , Attr.attribute "data-testid" "connection-banner"
+        ]
+        [ MultiplayerUI.viewConnectionBanner
+            { connection = model.connection
+            , nowMs = model.nowMs
+            , labels = RI18n.connectionLabels model.language
+            , onContinueSolo = ContinueSolo
+            , onLeave = onLeave
+            }
+        ]
+
+
 {-| Render the active application screen.
 -}
 view : Model -> Html Msg
@@ -5303,75 +5358,79 @@ view model =
                 stats =
                     reachablePartStats garage.document model.partCache
             in
-            Garage.view
-                { language = model.language
-                , vehicle = garage.vehicle
-                , meshes = garage.meshes
-                , camera = garage.camera
-                , plinthMesh = model.staticMeshes.plinth
-                , shadowMesh = model.staticMeshes.shadow
-                , wheelPreviewSpin = garage.wheelPreviewSpin
-                , partsLoaded = stats.settled
-                , partsTotal = stats.total
-                , selection = model.selection
-                , map = model.map
-                , coursePreview = model.coursePreview
-                , seedText = model.seedText
-                , editingSeed = model.editingSeed
-                , menuPanel = model.menuPanel
-                , hasPreviousMap = model.lastMap /= Nothing && model.lastMap /= Just model.map
-                , leaderboard = model.leaderboard
-                , viewportWidth = model.viewportWidth
-                , viewportHeight = model.viewportHeight
-                , playMode = model.playMode
-                , noDamage = model.noDamage
-                , showGhost = model.showGhost
-                , audioMuted = model.audioMuted
-                , roomCode = model.roomCodeInput
-                , multiplayer = model.multiplayer
-                , shareCopiedNotice = model.shareCopiedNotice
-                , baseUrl = model.baseUrl
-                , activeSlot = model.activeSlot
-                , playerOneTitle = model.playerOneCar |> Maybe.map .title |> Maybe.withDefault garage.title
-                , playerTwoTitle = (effectivePlayerTwoCar model garage).title
-                , isFullscreen = model.isFullscreen
-                , helpOpen = model.garageHelpOpen
-                , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
-                , xboxFocus = Just model.garageFocus
-                }
-                { onOpenBuilder = OpenBuilder
-                , onStartRace = GarageToRace
-                , onPickBiome = PickBiome
-                , onPickSeason = PickSeason
-                , onPickWeather = PickWeather
-                , onToggleSteepness = ToggleSteepness
-                , onChangeSeed = SeedDraftChanged
-                , onStartSeedEdit = StartSeedEdit
-                , onCommitSeed = CommitSeed
-                , onCancelSeedEdit = CancelSeedEdit
-                , onCopySeed = CopySeed
-                , onSetMenuPanel = SetMenuPanel
-                , onRandomSeed = RandomSeed
-                , onUsePreviousMap = UsePreviousMap
-                , onSetPlayMode = SetPlayMode
-                , onSelectPlayerSlot = SelectPlayerSlot
-                , onToggleNoDamage = ToggleNoDamage
-                , onToggleShowGhost = ToggleShowGhost
-                , onToggleFullscreen = ToggleFullscreen
-                , onToggleAudio = ToggleAudioMute
-                , onToggleLanguage = ToggleLanguage
-                , onToggleHelp = ToggleGarageHelp
-                , onJoinMultiplayer = JoinMultiplayer
-                , onRoomCodeChanged = RoomCodeChanged
-                , onOpenQrScanner = OpenQrScanner
-                , onCopyMultiplayerLink = CopyMultiplayerLink
-                , onStartMultiplayerCountdown = StartMultiplayerCountdown
-                , onLeaveMultiplayer = LeaveMultiplayerRoom
-                , onMouseDown = CamMouseDown
-                , onMouseMove = CamMouseMove
-                , onMouseUp = CamMouseUp
-                , onWheel = CamWheel
-                }
+            div []
+                [ Garage.view
+                    { language = model.language
+                    , vehicle = garage.vehicle
+                    , meshes = garage.meshes
+                    , camera = garage.camera
+                    , plinthMesh = model.staticMeshes.plinth
+                    , shadowMesh = model.staticMeshes.shadow
+                    , wheelPreviewSpin = garage.wheelPreviewSpin
+                    , partsLoaded = stats.settled
+                    , partsTotal = stats.total
+                    , selection = model.selection
+                    , map = model.map
+                    , coursePreview = model.coursePreview
+                    , seedText = model.seedText
+                    , editingSeed = model.editingSeed
+                    , menuPanel = model.menuPanel
+                    , hasPreviousMap = model.lastMap /= Nothing && model.lastMap /= Just model.map
+                    , leaderboard = model.leaderboard
+                    , viewportWidth = model.viewportWidth
+                    , viewportHeight = model.viewportHeight
+                    , playMode = model.playMode
+                    , noDamage = model.noDamage
+                    , showGhost = model.showGhost
+                    , audioMuted = model.audioMuted
+                    , roomCode = model.roomCodeInput
+                    , multiplayer = model.multiplayer
+                    , connection = model.connection
+                    , shareCopiedNotice = model.shareCopiedNotice
+                    , baseUrl = model.baseUrl
+                    , activeSlot = model.activeSlot
+                    , playerOneTitle = model.playerOneCar |> Maybe.map .title |> Maybe.withDefault garage.title
+                    , playerTwoTitle = (effectivePlayerTwoCar model garage).title
+                    , isFullscreen = model.isFullscreen
+                    , helpOpen = model.garageHelpOpen
+                    , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
+                    , xboxFocus = Just model.garageFocus
+                    }
+                    { onOpenBuilder = OpenBuilder
+                    , onStartRace = GarageToRace
+                    , onPickBiome = PickBiome
+                    , onPickSeason = PickSeason
+                    , onPickWeather = PickWeather
+                    , onToggleSteepness = ToggleSteepness
+                    , onChangeSeed = SeedDraftChanged
+                    , onStartSeedEdit = StartSeedEdit
+                    , onCommitSeed = CommitSeed
+                    , onCancelSeedEdit = CancelSeedEdit
+                    , onCopySeed = CopySeed
+                    , onSetMenuPanel = SetMenuPanel
+                    , onRandomSeed = RandomSeed
+                    , onUsePreviousMap = UsePreviousMap
+                    , onSetPlayMode = SetPlayMode
+                    , onSelectPlayerSlot = SelectPlayerSlot
+                    , onToggleNoDamage = ToggleNoDamage
+                    , onToggleShowGhost = ToggleShowGhost
+                    , onToggleFullscreen = ToggleFullscreen
+                    , onToggleAudio = ToggleAudioMute
+                    , onToggleLanguage = ToggleLanguage
+                    , onToggleHelp = ToggleGarageHelp
+                    , onJoinMultiplayer = JoinMultiplayer
+                    , onRoomCodeChanged = RoomCodeChanged
+                    , onOpenQrScanner = OpenQrScanner
+                    , onCopyMultiplayerLink = CopyMultiplayerLink
+                    , onStartMultiplayerCountdown = StartMultiplayerCountdown
+                    , onLeaveMultiplayer = LeaveMultiplayerRoom
+                    , onMouseDown = CamMouseDown
+                    , onMouseMove = CamMouseMove
+                    , onMouseUp = CamMouseUp
+                    , onWheel = CamWheel
+                    }
+                , connectionOverlay model LeaveMultiplayerRoom
+                ]
 
         RacePage race ->
             let
@@ -5497,6 +5556,9 @@ view model =
                         { onStartCountdown = StartMultiplayerCountdown
                         , onCopyShareLink = CopyMultiplayerLink
                         , remoteCar = remoteCarLook model
+                        , connection = model.connection
+                        , reconnectingLabel = RI18n.seatReconnectingLabel model.language
+                        , connectionBanner = connectionOverlay model BackToMenu
                         }
                         { key = GraphicsLoss.canvasKey "race-canvas" race.graphics
                         , canvasAttrs = Race.graphicsEvents { onLost = GraphicsLost, onRestored = GraphicsRestored }

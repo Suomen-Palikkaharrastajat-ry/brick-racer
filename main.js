@@ -75,6 +75,10 @@ const { ports, qrScanner } = bootGame({
   },
   playerPrefix: 'Racer ',
   tiltSteer: tiltSteerOptions,
+  // Resilient rooms (docs/multiplayer-resilience.md in brick-frame-game): a
+  // dropped or reloaded player gets its seat back, and a lost host hands the
+  // room to the next player (`multiplayerConnectionChanged`, the banner).
+  multiplayer: { resilient: true },
 })
 
 initQualityMonitor(ports, {

@@ -30,6 +30,7 @@ module Racer.I18n exposing
     , clipboardUnavailable
     , closeDialog
     , configHeading
+    , connectionLabels
     , copyBuildCodeButton
     , copyRoomLinkButton
     , copySeedLabel
@@ -131,6 +132,7 @@ module Racer.I18n exposing
     , scanQrButton
     , scanQrLabel
     , seasonName
+    , seatReconnectingLabel
     , seedLabel
     , shareCodeLabel
     , shareCopied
@@ -166,6 +168,7 @@ module Racer.I18n exposing
 
 import Game.MapParams exposing (Biome(..), MapParams, Season(..), WeatherKind(..))
 import Game.MapPicker as MapPicker
+import Game.MultiplayerUI as MultiplayerUI
 import I18n exposing (Language(..))
 import Racer.Course exposing (Steepness(..))
 import Racer.Types exposing (CrashReason(..), SteeringMechanism(..), SurfaceType(..), ValidationCode(..))
@@ -1719,6 +1722,31 @@ leaveRoomButton lang =
 
         En ->
             "Leave Room"
+
+
+{-| Words of the room connection banner (host lost, reconnecting, a change of
+host) over the race and the garage.
+-}
+connectionLabels : Language -> MultiplayerUI.ConnectionLabels
+connectionLabels lang =
+    case lang of
+        Fi ->
+            MultiplayerUI.finnishConnectionLabels
+
+        En ->
+            MultiplayerUI.englishConnectionLabels
+
+
+{-| Shown beside a room seat whose player dropped out while the room keeps it.
+-}
+seatReconnectingLabel : Language -> String
+seatReconnectingLabel lang =
+    case lang of
+        Fi ->
+            "yhdistää…"
+
+        En ->
+            "reconnecting…"
 
 
 {-| Waiting for host to start race status text.

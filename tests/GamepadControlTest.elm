@@ -11,6 +11,8 @@ import Game.Gamepad as Gamepad
 import Game.GraphicsLoss as GraphicsLoss
 import Game.MapParams as Map
 import Game.MoveMode exposing (StepSize(..))
+import Game.Multiplayer as Multiplayer
+import Html
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
 import LDraw.Catalog as Catalog
@@ -218,6 +220,7 @@ xboxUiAndMenuSuite =
             , audioMuted = False
             , roomCode = ""
             , multiplayer = Nothing
+            , connection = Multiplayer.emptyConnection
             , shareCopiedNotice = False
             , baseUrl = "https://pienajot.palikkaharrastajat.fi"
             , activeSlot = Garage.SlotPlayer1
@@ -855,6 +858,9 @@ xboxUiAndMenuSuite =
                             { onStartCountdown = NoOp
                             , onCopyShareLink = NoOp
                             , remoteCar = \_ -> Nothing
+                            , connection = Multiplayer.emptyConnection
+                            , reconnectingLabel = ""
+                            , connectionBanner = Html.text ""
                             }
                             { key = "race-canvas"
                             , canvasAttrs = []

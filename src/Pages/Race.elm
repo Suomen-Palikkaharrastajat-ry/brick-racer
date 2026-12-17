@@ -19,7 +19,7 @@ import DesignTokens.Colors as Brand
 import FeatherIcons
 import Game.GraphicsLoss as GraphicsLoss exposing (Graphics)
 import Game.Grid as Grid
-import Game.Multiplayer as Multiplayer exposing (RemotePlayer, Role(..), RoomState, RoomStatus(..))
+import Game.Multiplayer as Multiplayer exposing (Connection, RemotePlayer, Role(..), RoomState, RoomStatus(..))
 import Game.MultiplayerUI as MultiplayerUI
 import Game.Quality exposing (QualityTier(..))
 import Game.XboxHints as XboxHints exposing (Button(..))
@@ -184,17 +184,23 @@ viewWithQuality qualityOpts bundle track spec meshes props shadowMesh physics de
 
                     Just p2 ->
                         viewTwoPlayerSplitScreen qualityOpts bundle track spec meshes props shadowMesh physics debris camera width height hudData hudActions p2 graphics
+        , multiActions.connectionBanner
         ]
 
 
 {-| Room callbacks, plus the look of another player's car by vehicle id once
 their model has arrived (`Nothing` until then: the car shows with the local
-car's look).
+car's look), the room's `connection` (dropped players' seats show greyed with
+`reconnectingLabel`) and the connection banner to lay over the race
+(`Game.MultiplayerUI.viewConnectionBanner`).
 -}
 type alias MultiplayerActions msg =
     { onStartCountdown : msg
     , onCopyShareLink : msg
     , remoteCar : String -> Maybe { spec : VehicleSpec, meshes : CarMeshBundle }
+    , connection : Connection
+    , reconnectingLabel : String
+    , connectionBanner : Html msg
     }
 
 
@@ -303,7 +309,7 @@ viewRoomRace qualityOpts bundle track spec meshes props shadowMesh physics debri
         -- Name, colour and speed of every racer, the local player's first.
         racerBadges =
             Grid.selfFirst .slot room.mySlot room.players
-                |> List.map (racerBadge room)
+                |> List.map (racerBadge room multiActions.connection)
     in
     Keyed.node "div"
         [ Tw.classes [ Tw.relative, Tw.w_screen, Tw.h_screen, Tw.overflow_hidden ]
@@ -319,7 +325,7 @@ viewRoomRace qualityOpts bundle track spec meshes props shadowMesh physics debri
                         [ roomBar room multiActions
                         , div [ Tw.classes [ Tw.flex, Tw.flex_wrap, Tw.gap Th.s2, Tw.w_full ] ] racerBadges
                         ]
-                    , aboveFooter = rosterSlot room
+                    , aboveFooter = rosterSlot room multiActions
                     }
                     hudData
                     hudActions
@@ -334,7 +340,7 @@ viewRoomRace qualityOpts bundle track spec meshes props shadowMesh physics debri
                         , Attr.style "left" "1rem"
                         ]
                         racerBadges
-                    , rosterStrip room
+                    , rosterStrip room multiActions
                     ]
           )
         , ( "countdown"
@@ -423,8 +429,8 @@ joinerPill placement room multiActions =
 
 {-| Who is in the room, shown while the room waits in its lobby.
 -}
-rosterStrip : RoomState -> Html msg
-rosterStrip room =
+rosterStrip : RoomState -> MultiplayerActions msg -> Html msg
+rosterStrip room multiActions =
     case room.status of
         Lobby ->
             div
@@ -433,7 +439,7 @@ rosterStrip room =
                 , Attr.style "right" "0"
                 , Attr.style "bottom" "1rem"
                 ]
-                [ MultiplayerUI.viewRoster room ]
+                [ viewRoomRoster room multiActions ]
 
         _ ->
             text ""
@@ -441,29 +447,50 @@ rosterStrip room =
 
 {-| The lobby roster in the HUD column (portrait), above the health bar.
 -}
-rosterSlot : RoomState -> List (Html msg)
-rosterSlot room =
+rosterSlot : RoomState -> MultiplayerActions msg -> List (Html msg)
+rosterSlot room multiActions =
     case room.status of
         Lobby ->
-            [ MultiplayerUI.viewRoster room ]
+            [ viewRoomRoster room multiActions ]
 
         _ ->
             []
 
 
-{-| Name, colour and speed of a racer in the room, the name cut short rather
-than running into the next badge.
+{-| The lobby roster, the seats of players who dropped out greyed.
 -}
-racerBadge : RoomState -> RemotePlayer -> Html msg
-racerBadge room p =
+viewRoomRoster : RoomState -> MultiplayerActions msg -> Html msg
+viewRoomRoster room multiActions =
+    MultiplayerUI.viewRosterWithConnection
+        { connection = multiActions.connection
+        , reconnectingLabel = multiActions.reconnectingLabel
+        }
+        room
+
+
+{-| Name, colour and speed of a racer in the room, the name cut short rather
+than running into the next badge; faded while the racer is dropped out.
+-}
+racerBadge : RoomState -> Connection -> RemotePlayer -> Html msg
+racerBadge room connection p =
     let
         isMe =
             p.slot == room.mySlot
+
+        -- A racer who dropped out (the room keeps the seat for a minute)
+        -- shows faded until it is back.
+        opacity =
+            if Multiplayer.seatConnected connection p.slot then
+                "1"
+
+            else
+                "0.45"
     in
     div
         [ Tw.classes [ Tw.flex, Tw.items_center, Tw.gap Th.s2, Tw.px Th.s2_dot_5, Tw.py Th.s1, Tw.rounded_lg, Tw.border, Tw.w_fit, Tw.max_w_full, Tw.overflow_hidden, Tw.whitespace_nowrap ]
         , Attr.style "background" "rgba(15, 23, 42, 0.85)"
         , Attr.style "border-color" (Multiplayer.slotColor p.slot)
+        , Attr.style "opacity" opacity
         ]
         [ span
             [ Tw.classes [ Tw.rounded_full, Tw.shrink_0 ]
