@@ -1725,16 +1725,21 @@ leaveRoomButton lang =
 
 
 {-| Words of the room connection banner (host lost, reconnecting, a change of
-host) over the race and the garage.
+host) over the race and the garage, its Leave the lobby's `leaveRoomButton`.
 -}
 connectionLabels : Language -> MultiplayerUI.ConnectionLabels
 connectionLabels lang =
-    case lang of
-        Fi ->
-            MultiplayerUI.finnishConnectionLabels
+    let
+        shared =
+            case lang of
+                Fi ->
+                    MultiplayerUI.finnishConnectionLabels
 
-        En ->
-            MultiplayerUI.englishConnectionLabels
+                En ->
+                    MultiplayerUI.englishConnectionLabels
+    in
+    -- Leave says what the lobby's Leave button says.
+    { shared | leave = leaveRoomButton lang }
 
 
 {-| Shown beside a room seat whose player dropped out while the room keeps it.

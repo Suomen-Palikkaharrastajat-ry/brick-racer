@@ -1,4 +1,4 @@
-module Main exposing (Flags, Model, Msg(..), Page(..), init, main, update)
+module Main exposing (Flags, Model, Msg(..), Page(..), continueSoloHash, init, main, update)
 
 {-| Top-level Elm Architecture entry point for Brick Racer (`brick-racer`).
 
@@ -1230,13 +1230,32 @@ updateRace msg model =
                     ( model, Cmd.none )
 
         MultiplayerConnectionChanged raw ->
-            ( { model | connection = RacerConnection.fromPort raw model.connection }, Cmd.none )
+            let
+                connection =
+                    RacerConnection.fromPort raw model.connection
+            in
+            ( { model | connection = connection }
+            , if RacerConnection.clockStarts model.nowMs model.connection connection then
+                Task.perform ConnectionClock Time.now
+
+              else
+                Cmd.none
+            )
 
         ContinueSolo ->
             -- Leave the room but stay on this page: the room state of no room
             -- that answers (`MultiplayerRoomChanged`, `NoRoom`) turns the race
-            -- into a solo race and the lobby back into the menu.
-            ( model, GamePorts.leaveMultiplayerRoom () )
+            -- into a solo race and the lobby back into the menu. The menu
+            -- goes back to solo play, or its next Race would open a new room,
+            -- and the URL drops `#room=`, or a reload would join the room again.
+            ( { model | playMode = Garage.SoloPlay, raceMode = SinglePlayer }
+            , Cmd.batch
+                [ GamePorts.leaveMultiplayerRoom ()
+                , continueSoloHash model
+                    |> Maybe.map GamePorts.setUrlHash
+                    |> Maybe.withDefault Cmd.none
+                ]
+            )
 
         ConnectionClock now ->
             ( { model | nowMs = toFloat (Time.posixToMillis now) }, Cmd.none )
@@ -2117,6 +2136,52 @@ handleKeyDown keyEvent model =
 
 handleGamepadUpdate : Gamepad.State -> Model -> ( Model, Cmd Msg )
 handleGamepadUpdate raw model =
+    let
+        ( nextPad, edges ) =
+            Gamepad.update raw model.gamepad1
+    in
+    case
+        if raw.slot == 0 then
+            connectionPadMsg model edges
+
+        else
+            Nothing
+    of
+        Just msg ->
+            update msg { model | gamepad1 = nextPad }
+
+        Nothing ->
+            handlePageGamepad raw model
+
+
+{-| The connection banner's buttons on the first controller
+(`Racer.Connection.padAction`): Continue solo, or the page's own way out of
+the room (the garage leaves the room, the race goes back to the menu).
+-}
+connectionPadMsg : Model -> Gamepad.Edges -> Maybe Msg
+connectionPadMsg model edges =
+    case ( RacerConnection.padAction model.connection edges, model.page ) of
+        ( Just RacerConnection.PadContinueSolo, SetupPage _ ) ->
+            Just ContinueSolo
+
+        ( Just RacerConnection.PadContinueSolo, RacePage _ ) ->
+            Just ContinueSolo
+
+        ( Just RacerConnection.PadLeave, SetupPage _ ) ->
+            Just LeaveMultiplayerRoom
+
+        ( Just RacerConnection.PadLeave, RacePage _ ) ->
+            Just BackToMenu
+
+        _ ->
+            Nothing
+
+
+{-| A controller's input on the page shown, once the connection banner has
+not taken it.
+-}
+handlePageGamepad : Gamepad.State -> Model -> ( Model, Cmd Msg )
+handlePageGamepad raw model =
     if raw.slot == 0 then
         let
             ( nextPad, edges ) =
@@ -5324,13 +5389,35 @@ keyEventDecoder =
         (Decode.oneOf [ Decode.at [ "target", "isContentEditable" ] Decode.bool, Decode.succeed False ])
 
 
+{-| The URL hash of the car and course once Continue solo leaves the room (in
+place of `#room=CODE`); none in the car editor, whose URL follows the build.
+-}
+continueSoloHash : Model -> Maybe String
+continueSoloHash model =
+    case model.page of
+        BuildPage _ ->
+            Nothing
+
+        _ ->
+            Just (Ingest.encodeRaceHash model.map (getGarageDoc model))
+
+
 {-| The room connection banner (`Game.MultiplayerUI.viewConnectionBanner`:
 the host lost, reconnecting, a takeover, a change of host) over the whole
 screen; `onLeave` is the page's own way out of the room. Its layer lets the
-page underneath take every touch but the banner's buttons.
+page underneath take every touch but the banner's buttons, which show their
+controller buttons while a controller is connected.
 -}
 connectionOverlay : Model -> Msg -> Html Msg
 connectionOverlay model onLeave =
+    let
+        padHints =
+            if Gamepad.isConnected model.gamepad1 then
+                Just { continueSolo = BtnStart, leave = BtnView }
+
+            else
+                Nothing
+    in
     div
         [ Attr.style "position" "fixed"
         , Attr.style "inset" "0"
@@ -5338,8 +5425,19 @@ connectionOverlay model onLeave =
         , Attr.style "pointer-events" "none"
         , Attr.attribute "data-testid" "connection-banner"
         ]
-        [ MultiplayerUI.viewConnectionBanner
-            { connection = model.connection
+        [ MultiplayerUI.viewConnectionBannerWithHints
+            (case model.page of
+                -- The buttons `connectionPadMsg` reads, on the pages that read them.
+                SetupPage _ ->
+                    padHints
+
+                RacePage _ ->
+                    padHints
+
+                _ ->
+                    Nothing
+            )
+            { connection = RacerConnection.forBanner model.nowMs model.connection
             , nowMs = model.nowMs
             , labels = RI18n.connectionLabels model.language
             , onContinueSolo = ContinueSolo
@@ -5586,28 +5684,34 @@ view model =
                         ]
 
         BuildPage build ->
-            Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2) build))
+            div []
+                [ Html.map BuildMsg (Build.view (Build.setXboxConnected (Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2) build))
+                , connectionOverlay model ContinueSolo
+                ]
 
         FinishLeaderboardPage res ->
-            Results.view
-                { language = model.language
-                , map = res.map
-                , vehicle = res.vehicle
-                , finishTimeS = res.finishTimeS
-                , topSpeedKmh = res.topSpeedKmh
-                , finalIntegrityPct = res.finalIntegrityPct
-                , splitTimes = res.splitTimes
-                , isNewBest = res.isNewBest
-                , leaderboard = model.leaderboard
-                , shareCopiedNotice = model.shareCopiedNotice
-                , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
-                }
-                { onRaceAgain = RestartRace
-                , onNewMap = NewMap
-                , onCopyShareLink = CopyShareLink
-                , onInspectGarage = InspectInGarage
-                , onBackToMenu = BackToMenu
-                }
+            div []
+                [ Results.view
+                    { language = model.language
+                    , map = res.map
+                    , vehicle = res.vehicle
+                    , finishTimeS = res.finishTimeS
+                    , topSpeedKmh = res.topSpeedKmh
+                    , finalIntegrityPct = res.finalIntegrityPct
+                    , splitTimes = res.splitTimes
+                    , isNewBest = res.isNewBest
+                    , leaderboard = model.leaderboard
+                    , shareCopiedNotice = model.shareCopiedNotice
+                    , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
+                    }
+                    { onRaceAgain = RestartRace
+                    , onNewMap = NewMap
+                    , onCopyShareLink = CopyShareLink
+                    , onInspectGarage = InspectInGarage
+                    , onBackToMenu = BackToMenu
+                    }
+                , connectionOverlay model BackToMenu
+                ]
 
 
 {-| What `Main` does after a car editor update, by its outcome: stay in the

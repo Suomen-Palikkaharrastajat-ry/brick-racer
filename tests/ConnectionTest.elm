@@ -8,11 +8,14 @@ taken over loses them.
 -}
 
 import Expect
+import Game.Gamepad as Gamepad
 import Game.Multiplayer as Multiplayer exposing (ConnectionState(..), Role(..), RoleChange(..))
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Main
-import Racer.Connection as RacerConnection
+import Pages.Garage as Garage
+import Racer.Connection as RacerConnection exposing (PadAction(..))
+import Racer.Types exposing (RaceMode(..))
 import Test exposing (Test, describe, test)
 import Time
 
@@ -91,6 +94,37 @@ changeJson change name hostSlot =
         )
 
 
+connectedPad : Gamepad.State
+connectedPad =
+    let
+        empty =
+            Gamepad.empty
+    in
+    { empty | connected = True }
+
+
+{-| Press and release a button of the first controller.
+-}
+press : (Gamepad.State -> Gamepad.State) -> Main.Model -> Main.Model
+press withButton model =
+    model
+        |> step (Main.GamepadUpdated connectedPad)
+        |> step (Main.GamepadUpdated (withButton connectedPad))
+        |> step (Main.GamepadUpdated connectedPad)
+
+
+hostLost : Main.Model
+hostLost =
+    initModel
+        |> step (Main.MultiplayerRoomChanged (roomJson "player"))
+        |> step (Main.MultiplayerConnectionChanged hostLostJson)
+
+
+edgesWith : (Gamepad.Edges -> Gamepad.Edges) -> Gamepad.Edges
+edgesWith f =
+    f Gamepad.noEdges
+
+
 roleOf : Main.Model -> Maybe Role
 roleOf model =
     Maybe.map .role model.multiplayer
@@ -123,6 +157,56 @@ suite =
                         , RacerConnection.needsClock (RacerConnection.fromPort hostLostJson Multiplayer.emptyConnection)
                         )
                         ( False, True )
+            , test "the clock is read at once when the countdown begins or was never read" <|
+                \_ ->
+                    let
+                        lost =
+                            RacerConnection.fromPort hostLostJson Multiplayer.emptyConnection
+                    in
+                    Expect.equal
+                        ( RacerConnection.clockStarts 0 Multiplayer.emptyConnection lost
+                        , RacerConnection.clockStarts 5000 lost lost
+                        , RacerConnection.clockStarts 0 lost lost
+                        )
+                        ( True, False, True )
+            , test "the banner hides the deadline until the time has been read" <|
+                \_ ->
+                    let
+                        lost =
+                            RacerConnection.fromPort hostLostJson Multiplayer.emptyConnection
+                    in
+                    Expect.equal
+                        ( (RacerConnection.forBanner 0 lost).deadlineMs
+                        , (RacerConnection.forBanner 5000 lost).deadlineMs
+                        )
+                        ( Nothing, Just 1000000 )
+            , test "Start is Continue solo and Back is Leave while the host is lost" <|
+                \_ ->
+                    let
+                        lost =
+                            RacerConnection.fromPort hostLostJson Multiplayer.emptyConnection
+                    in
+                    Expect.equal
+                        ( RacerConnection.padAction lost (edgesWith (\e -> { e | start = True }))
+                        , RacerConnection.padAction lost (edgesWith (\e -> { e | back = True }))
+                        , RacerConnection.padAction lost (edgesWith (\e -> { e | a = True, b = True }))
+                        )
+                        ( Just PadContinueSolo, Just PadLeave, Nothing )
+            , test "only Back leaves while the room is taken over, nothing when all is well" <|
+                \_ ->
+                    let
+                        migrating =
+                            RacerConnection.fromPort (json "{\"state\":\"migrating\"}") Multiplayer.emptyConnection
+
+                        startAndBack =
+                            edgesWith (\e -> { e | start = True, back = True })
+                    in
+                    Expect.equal
+                        ( RacerConnection.padAction migrating (edgesWith (\e -> { e | start = True }))
+                        , RacerConnection.padAction migrating startAndBack
+                        , RacerConnection.padAction Multiplayer.emptyConnection startAndBack
+                        )
+                        ( Nothing, Just PadLeave, Nothing )
             ]
         , describe "Main"
             [ test "the page starts with no connection" <|
@@ -153,6 +237,41 @@ suite =
                             step Main.ContinueSolo inRoom
                     in
                     Expect.equal ( roleOf solo, solo.connection.state ) ( Just JoinedPlayer, HostLost )
+            , test "Continue solo goes back to solo play" <|
+                \_ ->
+                    let
+                        solo =
+                            step Main.ContinueSolo hostLost
+                    in
+                    Expect.equal
+                        ( hostLost.playMode, solo.playMode, solo.raceMode )
+                        ( Garage.OnlineTwoPlayer, Garage.SoloPlay, SinglePlayer )
+            , test "Continue solo puts the car and course in the URL in place of the room" <|
+                \_ ->
+                    case Main.continueSoloHash hostLost of
+                        Just hash ->
+                            Expect.equal ( String.contains "room=" (String.toLower hash), String.startsWith "#" hash ) ( False, True )
+
+                        Nothing ->
+                            Expect.fail "expected a hash on the garage"
+            , test "Start on a controller is Continue solo while the host is lost, not the help" <|
+                \_ ->
+                    let
+                        model =
+                            press (\p -> { p | start = True }) hostLost
+                    in
+                    Expect.equal ( model.playMode, model.garageHelpOpen ) ( Garage.SoloPlay, False )
+            , test "Back on a controller leaves the room while the host is lost, not the sound" <|
+                \_ ->
+                    let
+                        model =
+                            press (\p -> { p | back = True }) hostLost
+                    in
+                    Expect.equal ( model.multiplayer, model.audioMuted ) ( Nothing, hostLost.audioMuted )
+            , test "Start on a controller opens the help when all is well" <|
+                \_ ->
+                    (press (\p -> { p | start = True }) initModel).garageHelpOpen
+                        |> Expect.equal True
             , test "leaving the room clears the connection and the room" <|
                 \_ ->
                     let
