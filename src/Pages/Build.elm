@@ -4578,6 +4578,8 @@ handleGamepad pad edges model =
                                     update (AddPart model0.activePart) model0
 
                                 else if edges.b then
+                                    -- B backs out (closes the move pad, then deselects) and never
+                                    -- edits: undo is View's, so pressing B once too often is safe.
                                     if model0.moveMode /= Nothing then
                                         update CloseMoveMode model0
 
@@ -4585,7 +4587,7 @@ handleGamepad pad edges model =
                                         update (StudioMsg (Core.Select Set.empty)) model0
 
                                     else
-                                        update Undo model0
+                                        stay model0
 
                                 else if edges.x then
                                     if Core.hasSelection model0.studio then

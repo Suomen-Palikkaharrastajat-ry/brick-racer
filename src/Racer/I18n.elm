@@ -2260,10 +2260,10 @@ buildGamepadHelp : Language -> String
 buildGamepadHelp lang =
     case lang of
         Fi ->
-            "Peliohjain (Xbox): RS kamera, R3 sovita/lukko, LT/RT zoom tai nosta/laske, LS siirrä tai selaa palikoita & ryhmiä, D-Pad osa & väri, A lisää, B poista valinta/kumoa, X poista/tee uudelleen, Y käännä (+suunta: 4-suuntakääntö) tai valitse viimeisin, View monista/kumoa, L3 askel, LB/RB välilehdet, Start ohje"
+            "Peliohjain (Xbox): RS kamera, R3 sovita/lukko, LT/RT zoom tai nosta/laske, LS siirrä tai selaa palikoita & ryhmiä, D-Pad osa & väri, A lisää, B poista valinta, X poista/tee uudelleen, Y käännä (+suunta: 4-suuntakääntö) tai valitse viimeisin, View monista/kumoa, L3 askel, LB/RB välilehdet, Start ohje"
 
         En ->
-            "Controller (Xbox): RS orbit, R3 fit/lock, LT/RT zoom or raise/lower, LS nudge or cycle bricks & categories, D-Pad part & colour, A add, B deselect/undo, X delete/redo, Y turn (+dir: 4-way turn/tip) or reselect, View duplicate/undo, L3 step, LB/RB tabs, Start help"
+            "Controller (Xbox): RS orbit, R3 fit/lock, LT/RT zoom or raise/lower, LS nudge or cycle bricks & categories, D-Pad part & colour, A add, B deselect, X delete/redo, Y turn (+dir: 4-way turn/tip) or reselect, View duplicate/undo, L3 step, LB/RB tabs, Start help"
 
 
 {-| Builder help modal button to leave the editor without saving.

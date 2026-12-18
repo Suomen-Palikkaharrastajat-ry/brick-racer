@@ -517,12 +517,16 @@ xboxUiAndMenuSuite =
                             ( chordTip, _, _ ) =
                                 Build.handleGamepad { connectedPad | y = True, dpadUp = True } { noEdges | dpadUp = True } yHeldForTip
 
-                            -- 5. X deletes, B undoes when unselected, X redoes when unselected
+                            -- 5. X deletes, B with nothing selected does nothing, View undoes when
+                            -- unselected, X redoes when unselected
                             ( deletedBrick, _, _ ) =
                                 Build.handleGamepad connectedPad { noEdges | x = True } added
 
-                            ( undoneDelete, _, _ ) =
+                            ( bOnNothing, _, _ ) =
                                 Build.handleGamepad connectedPad { noEdges | b = True } deletedBrick
+
+                            ( undoneDelete, _, _ ) =
+                                Build.handleGamepad connectedPad { noEdges | back = True } deletedBrick
 
                             ( redoneDelete, _, _ ) =
                                 Build.handleGamepad connectedPad { noEdges | x = True } undoneDelete
@@ -626,6 +630,7 @@ xboxUiAndMenuSuite =
                             , \_ -> Expect.notEqual (mainMatrices added) (mainMatrices chordLeft)
                             , \_ -> Expect.equal (mainMatrices chordLeft) (mainMatrices chordLeftReleased)
                             , \_ -> Expect.notEqual (mainMatrices added) (mainMatrices chordTip)
+                            , \_ -> Expect.equal (Build.document deletedBrick) (Build.document bOnNothing)
                             , \_ -> Expect.equal (countOf added) (countOf undoneDelete)
                             , \_ -> Expect.equal (countOf deletedBrick) (countOf redoneDelete)
                             , \_ -> Expect.notEqual (mainMatrices firstNudge) (mainMatrices repeatSecond)
