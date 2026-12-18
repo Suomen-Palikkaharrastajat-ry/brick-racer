@@ -6,7 +6,8 @@ module EditorTest exposing (suite)
   - every part is one `Racer.Analyze` knows offline, and adding it to any
     starter base where the editor drops it keeps the car drivable on 4 wheels
     with no loose part (`cannotSitOnStuds` lists the one part that finds no
-    free studs on a base and is reported loose),
+    free studs on a base and is reported loose; a turntable top goes in after
+    a turntable base to mate with),
   - a base with several parts added still analyses as a 4-wheel car and
     survives a build link round trip with its base found again,
   - the edits that would split the base are refused by `baseIntact`.
@@ -15,6 +16,7 @@ module EditorTest exposing (suite)
 
 import EmbeddedParts
 import Expect
+import Game.DropPlacement as DropPlacement
 import Game.MapParams as Map
 import LDraw.Catalog as Catalog
 import LDraw.Connectivity as Connectivity
@@ -100,7 +102,7 @@ partsOnBaseTest base =
                     (\p ->
                         let
                             spec =
-                                analyse (addPart p.file base.document)
+                                analyse (addAsPlayed p.file base.document)
                         in
                         if drives spec then
                             Nothing
@@ -203,9 +205,22 @@ guardTest base =
         ]
 
 
+{-| `addPart`, but a turntable top the way a player adds one: a turntable base
+first (each starter base's own turntables are capped), then the top, which
+the editor mates onto it.
+-}
+addAsPlayed : String -> Document -> Document
+addAsPlayed file doc =
+    if file == "3679.dat" then
+        addPart file (addPart "3680.dat" doc)
+
+    else
+        addPart file doc
+
+
 addPart : String -> Document -> Document
 addPart file doc =
-    Document.addPlacement (Document.mainSubmodel doc).name { part = file, color = 4, matrix = Editor.dropMatrix doc Set.empty file } doc
+    Document.addPlacement (Document.mainSubmodel doc).name { part = file, color = 4, matrix = Editor.dropMatrix (DropPlacement.cacheLookup EmbeddedParts.cache) doc Set.empty file } doc
         |> Tuple.first
 
 

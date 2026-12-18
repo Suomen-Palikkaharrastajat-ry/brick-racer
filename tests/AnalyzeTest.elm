@@ -9,6 +9,7 @@ off-grid parts, surplus wheels) and the even wheel count.
 import Dict
 import Expect
 import LDraw.Catalog as Catalog
+import LDraw.Connectivity as Connectivity
 import LDraw.Document as Document
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (vec3)
@@ -152,6 +153,11 @@ groundedSuite =
                     )
         , test "the turntable pair is the base and the top" <|
             \_ -> Expect.equal [ "3680.dat", "3679.dat" ] Analyze.turntablePairFiles
+        , test "the hinges and turntables known only by name still have no connection table entry" <|
+            \_ ->
+                (Analyze.untabledTurntableParts ++ Analyze.untabledHingeParts)
+                    |> List.filter (\part -> Connectivity.knownCatalogPart part /= Nothing)
+                    |> Expect.equal []
         ]
 
 

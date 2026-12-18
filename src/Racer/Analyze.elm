@@ -29,6 +29,8 @@ module Racer.Analyze exposing
     , surplusWheelClusters
     , turntablePairFiles
     , unpairedWheels
+    , untabledHingeParts
+    , untabledTurntableParts
     , wheelPairFiles
     , yUpFlip
     )
@@ -55,6 +57,7 @@ Takes a parsed LDraw `Document`, `PartCache`, and `PartIndex` and extracts:
 import Dict exposing (Dict)
 import Game.BrickModels as BrickModels
 import Game.BrickProps as BrickProps exposing (PropModel)
+import Gear.Joint as Joint
 import LDraw.Catalog as Catalog exposing (PartIndex)
 import LDraw.Colors as Colors
 import LDraw.Connectivity as Connectivity exposing (BoundingBox3D, ConnectionPoint, ConnectionType(..), PartConnectivity)
@@ -785,7 +788,7 @@ inspectPlacement cache partIndex placement =
             Vec3.scale 0.5 (Vec3.add yUpMin yUpMax)
 
         massGrams =
-            case knownWheelOrExtraWeight cleanId of
+            case weightOverride cleanId of
                 Just w ->
                     w
 
@@ -2968,30 +2971,94 @@ normalizeSafe v fallback =
         Vec3.scale (1.0 / len) v
 
 
+{-| Whether a part is half of a turntable: its connection table entry (moved
+names followed, `Connectivity.canonicalPart`) has a turntable point
+(`Gear.Joint.isTurntablePart`), or it is one of `untabledTurntableParts`.
+-}
 isTurntablePart : String -> Bool
 isTurntablePart cleanId =
-    List.member cleanId [ "3679", "3680", "99009", "99010", "18938", "48452", "48168" ]
+    let
+        canonical =
+            Connectivity.canonicalPart cleanId
+    in
+    Joint.isTurntablePart canonical || List.member canonical untabledTurntableParts
 
 
+{-| Whether a part turns on a hinge or a ball joint: its connection table
+entry (moved names followed) has a rotational point that is not a turntable
+half (hinges, click hinges, balls and sockets), or it is one of
+`untabledHingeParts`.
+-}
 isHingePart : String -> Bool
 isHingePart cleanId =
-    isKnuckleHingePart cleanId
-        || List.member cleanId [ "3937", "3938", "6134", "3830", "3831", "4275", "4276", "44301", "44302", "60470", "60471", "73983" ]
+    let
+        canonical =
+            Connectivity.canonicalPart cleanId
+
+        hingeOrBall connType =
+            case connType of
+                TurntableTop _ ->
+                    False
+
+                TurntableBase _ ->
+                    False
+
+                _ ->
+                    Connectivity.isRotational connType
+    in
+    (case Connectivity.knownCatalogPart canonical of
+        Just conn ->
+            List.any (.connType >> hingeOrBall) conn.connections
+
+        Nothing ->
+            False
+    )
+        || List.member canonical untabledHingeParts
+
+
+{-| Turntables with no connection table entry yet (the 4 x 4 turntable halves),
+known by name. `tests/AnalyzeTest.elm` checks that each is still untabled.
+-}
+untabledTurntableParts : List String
+untabledTurntableParts =
+    [ "48452", "48168" ]
+
+
+{-| Hinges with no connection table entry yet, known by name.
+`tests/AnalyzeTest.elm` checks that each is still untabled.
+-}
+untabledHingeParts : List String
+untabledHingeParts =
+    [ "6134", "3830", "3831", "60470", "60471", "73983" ]
 
 
 isJumperPart : String -> Bool
 isJumperPart cleanId =
-    List.member cleanId [ "3794", "3794a", "3794b", "15573", "87580" ]
+    List.member (Connectivity.canonicalPart cleanId) [ "3794", "3794a", "3794b", "15573", "87580" ]
 
 
 isKnuckleHingePart : String -> Bool
 isKnuckleHingePart cleanId =
-    List.member cleanId [ "2429", "2430", "4275b", "4276b", "14417", "14418", "2736" ]
+    List.member (Connectivity.canonicalPart cleanId) [ "2429", "2430", "4275b", "4276b", "14417", "14418", "2736" ]
 
 
 isAeroSlopePart : String -> Bool
 isAeroSlopePart cleanId =
     List.member cleanId [ "3040", "3040a", "3040b", "3039", "3038", "3037", "3298", "54200", "50950", "11477", "24201" ]
+
+
+{-| The weight of a part `knownWheelOrExtraWeight` lists, by its own name or,
+for an old or moved name, by the part it stands for
+(`Connectivity.canonicalPart`).
+-}
+weightOverride : String -> Maybe Float
+weightOverride cleanId =
+    case knownWheelOrExtraWeight cleanId of
+        Just w ->
+            Just w
+
+        Nothing ->
+            knownWheelOrExtraWeight (Connectivity.canonicalPart cleanId)
 
 
 knownWheelOrExtraWeight : String -> Maybe Float
@@ -3062,6 +3129,9 @@ knownWheelOrExtraWeight cleanId =
 
         "3039" ->
             Just 1.1
+
+        "3040b" ->
+            Just 0.6
 
         "3040" ->
             Just 0.6
