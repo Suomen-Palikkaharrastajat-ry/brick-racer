@@ -405,8 +405,11 @@ stepOnGround dt track spec input state =
         isGroundedNow =
             Vec3.getY state.position <= centerTerrain.height + 0.16 || maxCompression > -0.08
 
+        -- Airborne long enough to land: `airborneTime` also survives the one
+        -- step where a single corner touches before the body comes down (see
+        -- `nextAirborneTime`), so that step does not swallow the landing.
         prevWasAirborne =
-            state.groundedWheels == 0 && state.airborneTime > 0.12
+            state.airborneTime > 0.12
 
         groundedCornersCount =
             if isGroundedNow then
@@ -938,6 +941,11 @@ stepOnGround dt track spec input state =
         nextAirborneTime =
             if groundedWheels == 0 then
                 state.airborneTime + dt
+
+            else if state.groundedWheels == 0 && prevWasAirborne && List.isEmpty landingImpact then
+                -- First touch by a corner only, the body still falling: keep the
+                -- flight for one more step so the landing that follows counts.
+                state.airborneTime
 
             else
                 0.0
