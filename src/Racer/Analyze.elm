@@ -1726,10 +1726,10 @@ isAxialConnection connType =
         AntiStud ->
             False
 
-        BallMale ->
+        BallMale _ ->
             False
 
-        BallSocketFemale ->
+        BallSocketFemale _ ->
             False
 
         _ ->
