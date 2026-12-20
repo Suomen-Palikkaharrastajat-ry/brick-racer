@@ -28,6 +28,7 @@ import DesignTokens.Colors as Brand
 import FeatherIcons exposing (Icon)
 import Game.MapParams as Map exposing (Biome, MapParams, Pick(..), Season, Selection, WeatherKind)
 import Game.Multiplayer as Multiplayer exposing (Connection, Role(..), RoomState)
+import Game.Quality as Quality exposing (QualityMode(..), QualityTier(..))
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, input, span, text)
 import Html.Attributes as Attr
@@ -94,6 +95,7 @@ type GarageFocus
     | FocusModeOnline8P
     | FocusNoDamage
     | FocusShowGhost
+    | FocusQualityMode
     | FocusAudio
     | FocusFullscreen
     | FocusSlotP1
@@ -127,6 +129,8 @@ type alias GarageViewData =
     , playMode : PlayMode
     , noDamage : Bool
     , showGhost : Bool
+    , qualityMode : QualityMode
+    , effectiveQuality : QualityTier
     , audioMuted : Bool
     , roomCode : String
     , multiplayer : Maybe RoomState
@@ -169,6 +173,7 @@ type alias GarageActions msg =
     , onSelectPlayerSlot : PlayerSlot -> msg
     , onToggleNoDamage : msg
     , onToggleShowGhost : msg
+    , onCycleQualityMode : msg
     , onToggleFullscreen : msg
     , onToggleAudio : msg
     , onToggleLanguage : msg
@@ -1775,6 +1780,45 @@ viewConfigSection data actions =
             else
                 RI18n.damageOnLabel lang
 
+        tierLabel tier =
+            case tier of
+                High ->
+                    RI18n.qualityHighLabel lang
+
+                Balanced ->
+                    RI18n.qualityBalancedLabel lang
+
+                Low ->
+                    RI18n.qualityLowLabel lang
+
+        qualityModeLabel =
+            case data.qualityMode of
+                Auto ->
+                    RI18n.qualityAutoLabel lang
+
+                Fixed tier ->
+                    tierLabel tier
+
+        qualityBadge =
+            case data.qualityMode of
+                Auto ->
+                    "AUTO"
+
+                Fixed High ->
+                    "HI"
+
+                Fixed Balanced ->
+                    "MID"
+
+                Fixed Low ->
+                    "LOW"
+
+        qualityStatus =
+            RI18n.qualityStatusLabel lang qualityModeLabel (tierLabel data.effectiveQuality)
+
+        qualityFixed =
+            not (Quality.isAdaptive data.qualityMode)
+
         statusParts =
             [ if data.noDamage then
                 RI18n.noDamageLabel lang
@@ -1782,6 +1826,7 @@ viewConfigSection data actions =
               else
                 RI18n.damageOnLabel lang
             , ghostLabel
+            , qualityStatus
             , if data.audioMuted then
                 RI18n.audioOffLabel lang
 
@@ -1906,6 +1951,42 @@ viewConfigSection data actions =
                 ]
                 [ configToggle "no-damage-toggle" actions.onToggleNoDamage damageLabel data.noDamage FeatherIcons.shield Nothing FocusNoDamage
                 , configToggle "ghost-toggle" actions.onToggleShowGhost ghostLabel data.showGhost ghostIcon Nothing FocusShowGhost
+                , button
+                    ([ Attr.type_ "button"
+                     , onClick actions.onCycleQualityMode
+                     , Attr.title qualityStatus
+                     , Attr.attribute "aria-label" qualityStatus
+                     , Attr.attribute "aria-pressed" (boolText qualityFixed)
+                     , Attr.attribute "data-testid" "quality-mode-toggle"
+                     , Tw.classes [ Tw.flex, Tw.items_center, Tw.justify_center, Tw.gap Th.s1_dot_5, Tw.px Th.s3, Tw.rounded_xl, Tw.text_xs, Tw.font_black, Tw.tracking_wide, Tw.cursor_pointer, Tw.transition_all, Tw.shrink_0 ]
+                     , Attr.style "height" "44px"
+                     , Attr.style "background"
+                        (if qualityFixed then
+                            Brand.legoYellow
+
+                         else
+                            "rgba(15, 23, 42, 0.8)"
+                        )
+                     , Attr.style "color"
+                        (if qualityFixed then
+                            Brand.legoBlack
+
+                         else
+                            Brand.legoWhite
+                        )
+                     , Attr.style "border"
+                        (if qualityFixed then
+                            "1px solid " ++ Brand.legoYellow
+
+                         else
+                            "1px solid rgba(148, 163, 184, 0.3)"
+                        )
+                     ]
+                        ++ focusBorderStyle (isFocusedTarget data FocusQualityMode)
+                    )
+                    [ FeatherIcons.sliders |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                    , span [] [ text qualityBadge ]
+                    ]
                 , configToggle "audio-toggle" actions.onToggleAudio audioLabel (not data.audioMuted) audioIcon (Just BtnView) FocusAudio
                 , configToggle "fullscreen-toggle" actions.onToggleFullscreen fsLabel data.isFullscreen fsIcon Nothing FocusFullscreen
                 ]
