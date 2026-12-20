@@ -72,6 +72,7 @@ type alias HudViewData =
     , touchTuckHeld : Bool
     , touchDriftHeld : Bool
     , steerBrakeActive : Bool
+    , braking : Bool
     , xboxConnected : Bool
     }
 
@@ -335,16 +336,16 @@ viewBottomArea aboveFooter data actions =
             text ""
          )
             :: aboveFooter
-            ++ [ viewFooter data ]
+            ++ [ viewFooter data actions ]
         )
 
 
-{-| Bottom row: damage skeleton on the left, speed dial and metrics on the right.
+{-| Bottom row: interactive damage skeleton / brake pedal on the left, speed dial and metrics on the right.
 -}
-viewFooter : HudViewData -> Html msg
-viewFooter data =
+viewFooter : HudViewData -> HudActions msg -> Html msg
+viewFooter data actions =
     div [ Attr.attribute "data-testid" "hud-footer", Tw.classes [ Tw.flex, Tw.items_end, Tw.justify_between, Tw.gap Th.s3, Tw.w_full ] ]
-        [ viewDamagePanel data
+        [ viewDamagePanel data actions
         , viewSpeedPanel data
         ]
 
@@ -353,8 +354,17 @@ viewFooter data =
 -- DAMAGE
 
 
-viewDamagePanel : HudViewData -> Html msg
-viewDamagePanel data =
+holdEvents : (Bool -> msg) -> List (Html.Attribute msg)
+holdEvents setter =
+    [ Html.Events.preventDefaultOn "pointerdown" (Decode.succeed ( setter True, True ))
+    , Html.Events.on "pointerup" (Decode.succeed (setter False))
+    , Html.Events.on "pointercancel" (Decode.succeed (setter False))
+    , Html.Events.on "pointerleave" (Decode.succeed (setter False))
+    ]
+
+
+viewDamagePanel : HudViewData -> HudActions msg -> Html msg
+viewDamagePanel data actions =
     let
         lang =
             data.language
@@ -366,12 +376,45 @@ viewDamagePanel data =
             toFloat damage / 100.0
     in
     div
-        [ Attr.attribute "data-testid" "hud-damage-panel"
-        , Tw.classes [ Tw.rounded_xl, Tw.px Th.s3, Tw.py Th.s2_dot_5, Tw.border, Tw.flex, Tw.flex_col, Tw.items_center ]
-        , Attr.style "background" "rgba(15, 23, 42, 0.78)"
-        , Attr.style "border-color" "rgba(148, 163, 184, 0.25)"
-        , Attr.style "width" "min(20vw, 6rem)"
-        ]
+        ([ Attr.attribute "data-testid" "hud-damage-panel"
+         , Attr.attribute "role" "button"
+         , Attr.attribute "aria-label" (RI18n.damageBrakeLabel lang)
+         , Attr.attribute "aria-pressed"
+            (if data.braking then
+                "true"
+
+             else
+                "false"
+            )
+         , Tw.classes [ Tw.rounded_xl, Tw.px Th.s3, Tw.py Th.s2_dot_5, Tw.border, Tw.flex, Tw.flex_col, Tw.items_center ]
+         , Attr.style "pointer-events" "auto"
+         , Attr.style "touch-action" "none"
+         , Attr.style "cursor" "pointer"
+         , Attr.style "background"
+            (if data.braking then
+                "rgba(185, 28, 28, 0.72)"
+
+             else
+                "rgba(15, 23, 42, 0.78)"
+            )
+         , Attr.style "border-color"
+            (if data.braking then
+                "#f87171"
+
+             else
+                "rgba(148, 163, 184, 0.25)"
+            )
+         , Attr.style "box-shadow"
+            (if data.braking then
+                "0 0 12px rgba(239, 68, 68, 0.55)"
+
+             else
+                "none"
+            )
+         , Attr.style "width" "min(20vw, 6rem)"
+         ]
+            ++ holdEvents actions.onTouchBrake
+        )
         [ div [ Tw.classes [ Tw.flex, Tw.justify_between, Tw.w_full, Tw.text_xs, Tw.font_semibold ], Attr.style "color" "#e2e8f0" ]
             [ span [] [ text (RI18n.damageLabel lang) ]
             , span [ Tw.classes [ Tw.tabular_nums, Tw.font_bold ], Attr.style "color" (skeletonColor damageRatio 0.0) ]
@@ -395,6 +438,26 @@ viewDamagePanel data =
               else
                 text ""
             ]
+        , div
+            [ Attr.attribute "data-testid" "hud-damage-brake-label"
+            , Tw.classes [ Tw.mt Th.s1, Tw.px Th.s2, Tw.py Th.s0_dot_5, Tw.rounded_full, Tw.text_xs, Tw.font_bold ]
+            , Attr.style "letter-spacing" "0.04em"
+            , Attr.style "background"
+                (if data.braking then
+                    "rgba(239, 68, 68, 0.92)"
+
+                 else
+                    "rgba(148, 163, 184, 0.22)"
+                )
+            , Attr.style "color"
+                (if data.braking then
+                    "#ffffff"
+
+                 else
+                    "#cbd5e1"
+                )
+            ]
+            [ text (RI18n.damageBrakeCaption lang) ]
         ]
 
 
@@ -1060,13 +1123,6 @@ viewTouchControls data actions =
                 )
             , Attr.style "border-color" "rgba(148, 163, 184, 0.4)"
             , Attr.style "touch-action" "none"
-            ]
-
-        holdEvents setter =
-            [ Html.Events.preventDefaultOn "pointerdown" (Decode.succeed ( setter True, True ))
-            , Html.Events.on "pointerup" (Decode.succeed (setter False))
-            , Html.Events.on "pointercancel" (Decode.succeed (setter False))
-            , Html.Events.on "pointerleave" (Decode.succeed (setter False))
             ]
 
         -- Steer pads also report the pointer type, so a finger brakes too.

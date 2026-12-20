@@ -41,6 +41,8 @@ module Racer.I18n exposing
     , createGridRoomButton
     , createTwoPlayerRoomButton
     , crewVisualLabel
+    , damageBrakeCaption
+    , damageBrakeLabel
     , damageLabel
     , damageOnLabel
     , defaultPresetSectionTitle
@@ -1168,6 +1170,30 @@ damageLabel lang =
 
         En ->
             "Damage"
+
+
+{-| Accessible label of the interactive damage panel when held to brake.
+-}
+damageBrakeLabel : Language -> String
+damageBrakeLabel lang =
+    case lang of
+        Fi ->
+            "Jarru — pidä painettuna"
+
+        En ->
+            "Brake — tap and hold"
+
+
+{-| Short brake caption displayed on the damage panel pedal.
+-}
+damageBrakeCaption : Language -> String
+damageBrakeCaption lang =
+    case lang of
+        Fi ->
+            "JARRU"
+
+        En ->
+            "BRAKE"
 
 
 {-| HUD line with the distance left to the next checkpoint.

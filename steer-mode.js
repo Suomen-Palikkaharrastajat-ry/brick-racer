@@ -7,5 +7,11 @@
 export const STEER_MODE_KEY = 'racer.steerMode'
 
 // Phones always steer by tilt; the touch pads are only a fallback for when
-// the sensor is missing or permission is refused.
-export const tiltSteerOptions = { storageKey: STEER_MODE_KEY, forceOnPhones: true }
+// the sensor is missing or permission is refused. `emitOrientation` streams
+// screen-relative pitch (`beta`) through `tiltOrientationReceived` for
+// backward-tilt braking.
+export const tiltSteerOptions = {
+  storageKey: STEER_MODE_KEY,
+  forceOnPhones: true,
+  emitOrientation: true,
+}
