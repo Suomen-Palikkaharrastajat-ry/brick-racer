@@ -2028,7 +2028,7 @@ viewHelpModal data actions =
                     ]
         in
         div
-            [ Tw.classes [ Tw.fixed, Tw.z_50, Tw.flex, Tw.items_center, Tw.justify_center, Tw.p Th.s4 ]
+            [ Tw.classes [ Tw.fixed, Tw.z_50, Tw.flex, Tw.items_center, Tw.justify_center, Tw.p Th.s2 ]
             , Attr.style "inset" "0"
             ]
             [ div
@@ -2046,8 +2046,8 @@ viewHelpModal data actions =
                 , Attr.attribute "aria-modal" "true"
                 , Attr.attribute "aria-labelledby" "garage-help-title"
                 , Attr.tabindex -1
-                , Tw.classes [ Tw.relative, Tw.w_full, Tw.max_h_full, Tw.overflow_y_auto, Tw.border, Tw.rounded_3xl, Tw.p Th.s6, Tw.flex, Tw.flex_col, Tw.gap Th.s3 ]
-                , Attr.style "max-width" "26rem"
+                , Tw.classes [ Tw.relative, Tw.w_full, Tw.max_h_full, Tw.overflow_y_auto, Tw.border, Tw.rounded_3xl, Tw.p Th.s4, Tw.flex, Tw.flex_col, Tw.gap Th.s3 ]
+                , Attr.style "max-width" "min(36rem, 100%)"
                 , Attr.style "background" "rgba(15, 23, 42, 0.96)"
                 , Attr.style "border-color" "rgba(255, 255, 255, 0.15)"
                 , Attr.style "color" Brand.legoWhite
@@ -2083,6 +2083,7 @@ viewHelpModal data actions =
                 , helpRow FeatherIcons.map "#fbbf24" "garage-help-track" (RI18n.garageHelpTrack lang)
                 , helpRow FeatherIcons.users "#34d399" "garage-help-multiplayer" (RI18n.garageHelpMultiplayer lang)
                 , helpRow FeatherIcons.sliders "#a78bfa" "garage-help-controls" (RI18n.garageHelpControls lang)
+                , helpRow FeatherIcons.shield "#60a5fa" "garage-help-privacy" (RI18n.garageHelpPrivacy lang)
                 ]
             ]
 

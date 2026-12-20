@@ -2182,7 +2182,10 @@ handleKeyDown keyEvent model =
                 ( model, Cmd.none )
 
             _ ->
-                if not keyEvent.repeat && norm == "2" then
+                if not keyEvent.repeat && norm == "Escape" && model.garageHelpOpen then
+                    update ToggleGarageHelp model
+
+                else if not keyEvent.repeat && norm == "2" then
                     update ToggleRaceMode model
 
                 else
