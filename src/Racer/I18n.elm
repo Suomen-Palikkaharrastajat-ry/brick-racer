@@ -58,6 +58,7 @@ module Racer.I18n exposing
     , garageHelpCars
     , garageHelpControls
     , garageHelpMultiplayer
+    , garageHelpPrivacy
     , garageHelpTitle
     , garageHelpTrack
     , garageInspectTitle
@@ -2274,16 +2275,16 @@ buildCarModeHelp lang =
             "Build a soapbox car on the starter base. A good car has wheels, a seat, a steering wheel and a balanced centre of mass."
 
 
-{-| Builder help row on mouse and touch controls.
+{-| Builder help row on mouse, touch and keyboard controls.
 -}
 buildControlsHelp : Language -> String
 buildControlsHelp lang =
     case lang of
         Fi ->
-            "Vedä palikkaa siirtääksesi, tyhjää tilaa liikuttaaksesi kameraa, kahdella sormella tai oikealla napilla kierrä."
+            "Vedä palikkaa siirtääksesi, tyhjää tilaa liikuttaaksesi kameraa, kahdella sormella tai oikealla napilla kierrä, nipistä/rullaa zoomaa, kaksoisnapauta siirtotilaa varten. Näppäimet: Ctrl+Z/Y kumoa/uudelleen, Ctrl+C/X/V/D/A, WASD/QE, nuolet, Delete/Backspace, Esc."
 
         En ->
-            "Drag a brick to move, empty space to pan, two fingers or right drag to orbit."
+            "Drag a brick to move, empty space to pan, two fingers or right drag to orbit, pinch/wheel to zoom, double-tap for Move Mode. Keys: Ctrl+Z/Y undo/redo, Ctrl+C/X/V/D/A, WASD/QE, Arrows, Delete/Backspace, Esc."
 
 
 {-| Builder help row on Xbox / standard gamepad controls.
@@ -2292,10 +2293,10 @@ buildGamepadHelp : Language -> String
 buildGamepadHelp lang =
     case lang of
         Fi ->
-            "Peliohjain (Xbox): RS kamera, R3 sovita/lukko, LT/RT zoom tai nosta/laske, LS siirrä tai selaa palikoita & ryhmiä, D-Pad osa & väri, A lisää, B poista valinta, X poista/tee uudelleen, Y käännä (+suunta: 4-suuntakääntö) tai valitse viimeisin, View monista/kumoa, L3 askel, LB/RB välilehdet, Start ohje"
+            "Peliohjain (Xbox): RS kamera, R3 sovita/lukko, LT/RT zoom tai laske/nosta, LS siirrä tai selaa palikoita & ryhmiä, D-Pad osa & väri, A lisää, B poista valinta, X poista/tee uudelleen, Y käännä (+suunta: 4-suuntakääntö) tai valitse viimeisin, View monista/kumoa, L3 askel, LB/RB välilehdet, Start ohje"
 
         En ->
-            "Controller (Xbox): RS orbit, R3 fit/lock, LT/RT zoom or raise/lower, LS nudge or cycle bricks & categories, D-Pad part & colour, A add, B deselect, X delete/redo, Y turn (+dir: 4-way turn/tip) or reselect, View duplicate/undo, L3 step, LB/RB tabs, Start help"
+            "Controller (Xbox): RS orbit, R3 fit/lock, LT/RT zoom or lower/raise, LS nudge or cycle bricks & categories, D-Pad part & colour, A add, B deselect, X delete/redo, Y turn (+dir: 4-way turn/tip) or reselect, View duplicate/undo, L3 step, LB/RB tabs, Start help"
 
 
 {-| Builder help modal button to leave the editor without saving.
@@ -2472,10 +2473,10 @@ garageHelpTrack : Language -> String
 garageHelpTrack lang =
     case lang of
         Fi ->
-            "Valitse radan maasto, vuodenaika, sää ja jyrkkyys tai arvo uusi rata. Radan koodia voi muokata ja kopioida."
+            "Valitse radan maasto, vuodenaika, sää ja jyrkkyys tai arvo uusi rata. Napsauta radan koodia muokataksesi sitä tai kopioi se kopiointipainikkeella."
 
         En ->
-            "Pick the track biome, season, weather and steepness, or roll a new random seed. Click the track code to edit or copy it."
+            "Pick the track biome, season, weather and steepness, or roll a new random seed. Click the track code to edit it, or use the copy button to copy it."
 
 
 {-| Garage help row explaining solo, 2-gamepad split-screen and online rooms.
@@ -2490,16 +2491,28 @@ garageHelpMultiplayer lang =
             "Pick 1P, 2P split screen, or a 2–8P online room. Connecting a second gamepad automatically enables split screen!"
 
 
-{-| Garage help row summarizing Xbox controller bindings for menu and race.
+{-| Garage help row summarizing keyboard, touch/tilt and Xbox controller bindings.
 -}
 garageHelpControls : Language -> String
 garageHelpControls lang =
     case lang of
         Fi ->
-            "Peliohjain (Xbox): D-Pad/LS valikko, A valitse, X muokkaa autoa, Y arvo rata, LB/RB P1/P2, Start ohje. Kisassa: LS ohjaa, RT/A kyyristy, LT/X jarru, B/LB/RB käsijarru, Y palaa tarkistuspisteelle."
+            "Näppäimistö (1P): A/D tai ←/→ ohjaa, W/↑ kyyristy, S/↓ jarru, Space käsijarru, R palaa, 2 vaihtaa 1P/2P. 2P: P1 WASD+Space, P2 nuolet+Enter/Shift. Kosketus: kallista ohjataksesi/jarruttaaksesi tai käytä näytön nappeja. Xbox (valikko): D-Pad/LS, A valitse, X auto, Y rata, LB/RB P1/P2, View mykistä, Start ohje. Kisassa: LS ohjaa, RT/A kyyristy, LT/X jarru, B/LB/RB käsijarru, Y palaa, L3 mykistä, R3 kamera, Start uusi yritys, View valikkoon."
 
         En ->
-            "Controller (Xbox): D-Pad/LS navigate, A select, X edit car, Y random track, LB/RB P1/P2, Start help. In race: LS steer, RT/A aero tuck, LT/X brake, B/LB/RB handbrake, Y respawn."
+            "Keyboard (1P): A/D or ←/→ steer, W/↑ tuck, S/↓ brake, Space handbrake, R respawn, 2 toggles 1P/2P. 2P: P1 WASD+Space, P2 Arrows+Enter/Shift. Touch: tilt to steer/brake or use on-screen buttons. Xbox (menu): D-Pad/LS, A select, X car, Y track, LB/RB P1/P2, View mute, Start help. Race: LS steer, RT/A tuck, LT/X brake, B/LB/RB handbrake, Y respawn, L3 mute, R3 camera, Start restart, View menu."
+
+
+{-| Garage help row explaining local storage, link sharing and WebRTC signaling privacy.
+-}
+garageHelpPrivacy : Language -> String
+garageHelpPrivacy lang =
+    case lang of
+        Fi ->
+            "Tietosuoja: Yksinpeli ja tallennetut autot pysyvät omalla laitteellasi, ja jakolinkit pakkaavat auton osoitteen #-osaan. Verkkohuoneissa Cloudflaren välityspalvelin välittää vain salatun vertaisyhteyden (WebRTC, tarvittaessa salattu TURN) muodostuksen — mitään ei tallenneta palvelimelle, ja huone tyhjenee kun pelaajat poistuvat (tai 15 min kuluttua ilman isäntää)."
+
+        En ->
+            "Privacy: Solo play and saved cars stay on your device, and share links pack the car into the URL # fragment. Online rooms use Cloudflare signaling only to establish encrypted peer-to-peer WebRTC connections (and encrypted TURN if needed) — nothing is stored on the server, and rooms clear when players leave (or after 15 min without a host)."
 
 
 {-| Label for the graphics quality cycling control.
