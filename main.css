@@ -3,6 +3,7 @@
 @import "./vendor/packages/brick-frame-ui/game.css";
 @source "./packages/ui-components/src";
 @source "./src";
+@source "./vendor/brick-studio/packages/brick-frame-game/src";
 
 #app {
   background-color: var(--color-bg-dark, #05131D);

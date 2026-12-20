@@ -29,6 +29,7 @@ Supports:
 
 import Base64
 import Flate
+import Game.BuildLoad as BuildLoad
 import Game.MapParams as Map exposing (MapParams)
 import LDraw.Document as Document exposing (Document)
 import Racer.Types exposing (PresetBuild)
@@ -171,12 +172,8 @@ documentResult defaultName maybeMap isGarage doc =
 the form a built car is copied and shared in.
 -}
 encodeBuildLink : Document -> String
-encodeBuildLink doc =
-    HashPayload.encode { mode = HashPayload.FreeBuilding, document = doc, kit = Nothing }
-        |> Flate.deflate
-        |> Base64.fromBytes
-        |> Maybe.map (\b64 -> "#b/" ++ HashPayload.standardToBase64Url b64)
-        |> Maybe.withDefault ""
+encodeBuildLink =
+    BuildLoad.encodeDocumentLink
 
 
 {-| Encode a map and an LDraw document into a shareable `#map=<code>&b/...` hash.
@@ -329,31 +326,13 @@ hashWithoutTrackParams rawInput =
 {-| Detect whether raw text looks like LDraw `.ldr`/`.mpd` source rather than a URL.
 -}
 isRawLdrText : String -> Bool
-isRawLdrText input =
-    let
-        lines =
-            String.lines (String.trim input)
-    in
-    List.any
-        (\line ->
-            let
-                t =
-                    String.trim line
-            in
-            String.startsWith "1 " t
-                || String.startsWith "0 FILE" t
-                || String.startsWith "0 Name:" t
-                || String.startsWith "11 " t
-        )
-        lines
+isRawLdrText =
+    BuildLoad.isRawLdrText
 
 
 decodeBase64Payload : String -> Maybe Document
 decodeBase64Payload b64 =
-    Base64.toBytes (HashPayload.base64UrlToStandard b64)
-        |> Maybe.andThen Flate.inflate
-        |> Maybe.andThen HashPayload.decode
-        |> Maybe.map .document
+    BuildLoad.decodeBase64Payload b64 |> Maybe.map .document
 
 
 extractKeyValue : String -> String -> Maybe String
