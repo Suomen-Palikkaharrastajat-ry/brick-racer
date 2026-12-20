@@ -827,30 +827,10 @@ updateRace msg model =
             ( model, Cmd.none )
 
         GotDomViewport vp ->
-            let
-                w =
-                    max 320 (round vp.viewport.width)
-
-                h =
-                    max 240 (round vp.viewport.height)
-            in
-            ( applyViewportSize w h model, Cmd.none )
+            resizeViewport (round vp.viewport.width) (round vp.viewport.height) model
 
         ViewportResized { width, height } ->
-            let
-                sized =
-                    applyViewportSize (max 320 width) (max 240 height) model
-            in
-            case sized.page of
-                BuildPage build ->
-                    let
-                        ( nextBuild, buildCmd ) =
-                            Build.resize sized.viewportWidth sized.viewportHeight build
-                    in
-                    ( { sized | page = BuildPage nextBuild }, Cmd.map BuildMsg buildCmd )
-
-                _ ->
-                    ( sized, Cmd.none )
+            resizeViewport width height model
 
         PartIndexLoaded result ->
             case result of
@@ -5187,6 +5167,24 @@ applyShake shake t cam =
         }
 
 
+resizeViewport : Int -> Int -> Model -> ( Model, Cmd Msg )
+resizeViewport width height model =
+    let
+        sized =
+            applyViewportSize (max 320 width) (max 240 height) model
+    in
+    case sized.page of
+        BuildPage build ->
+            let
+                ( nextBuild, buildCmd ) =
+                    Build.resize sized.viewportWidth sized.viewportHeight build
+            in
+            ( { sized | page = BuildPage nextBuild }, Cmd.map BuildMsg buildCmd )
+
+        _ ->
+            ( sized, Cmd.none )
+
+
 applyViewportSize : Int -> Int -> Model -> Model
 applyViewportSize w h model =
     let
@@ -5424,7 +5422,7 @@ subscriptions model =
     Sub.batch
         [ animSub
         , buildSub
-        , GamePorts.viewportResized ViewportResized
+        , Browser.Events.onResize (\width height -> ViewportResized { width = width, height = height })
         , GamePorts.fileContentReceived FileContentReceived
         , GamePorts.fileLoadError FileLoadError
         , GamePorts.binaryHashDecoded BinaryHashDecoded
