@@ -1277,7 +1277,7 @@ updateModel msg model =
             )
 
         PasteFromClipboard ->
-            ( { model | pasteError = Nothing, notice = Nothing }, Ports.readClipboard (), Stay )
+            ( { model | pasteError = Nothing, notice = Nothing }, GamePorts.readClipboard (), Stay )
 
         ClipboardPasted raw ->
             if String.isEmpty (String.trim raw) then
@@ -1305,7 +1305,7 @@ updateModel msg model =
 
         DownloadIo ->
             ( model
-            , Ports.downloadStudioIo
+            , GamePorts.downloadStudioIo
                 { filename = "racer-" ++ (Maybe.map .id model.base |> Maybe.withDefault "car") ++ ".io"
                 , ldrText = Writer.writeDocument (Core.getDocument model.studio)
                 }
@@ -1697,8 +1697,8 @@ subscriptions model =
         , Ports.modelThumbnailLoaded ModelPreviewLoaded
         , Browser.Events.onVisibilityChange PageVisibility
         , Time.every 30000 ClockTick
-        , Ports.clipboardRead ClipboardPasted
-        , Ports.clipboardReadFailed ClipboardFailed
+        , GamePorts.clipboardRead ClipboardPasted
+        , GamePorts.clipboardReadFailed ClipboardFailed
         , if model.helpOpen || model.activeTab == ShareTab then
             Browser.Events.onKeyDown modalKeyDecoder
 
@@ -2961,154 +2961,26 @@ viewImportDrawer model =
     in
     div (drawerStyle (drawerHeight model 280) ++ [ Attr.attribute "data-testid" "import-drawer" ])
         [ div [ Attr.style "display" "flex", Attr.style "flex-direction" "column", Attr.style "gap" "10px", Attr.style "max-width" "680px", Attr.style "margin" "0 auto" ]
-            [ h3 [ Attr.style "font-size" "13px", Attr.style "font-weight" "800", Attr.style "color" Brand.legoYellow, Attr.style "text-transform" "uppercase" ]
+            [ h3 [ Attr.style "font-size" "13px", Attr.style "font-weight" "800", Attr.style "color" Brand.legoYellow, Attr.style "text-transform" "uppercase", Attr.style "margin" "0" ]
                 [ text (RI18n.openBuildTab lang) ]
-            , div [ Attr.style "display" "flex", Attr.style "gap" "8px" ]
-                [ textarea
-                    [ Attr.placeholder (RI18n.pastePlaceholder lang)
-                    , Attr.value model.pasteText
-                    , onInput PasteTextChanged
-                    , Attr.style "flex" "1"
-                    , Attr.style "height" "70px"
-                    , Attr.style "padding" "8px"
-                    , Attr.style "border-radius" "8px"
-                    , Attr.style "background" "rgba(15, 23, 42, 0.8)"
-                    , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
-                    , Attr.style "color" Brand.legoWhite
-                    , Attr.style "font-family" "monospace"
-                    , Attr.style "font-size" "12px"
-                    , Attr.style "resize" "none"
-                    ]
-                    []
-                , button
-                    [ Attr.type_ "button"
-                    , onClick SubmitPaste
-                    , Attr.style "padding" "0 16px"
-                    , Attr.style "border-radius" "8px"
-                    , Attr.style "background" Brand.legoYellow
-                    , Attr.style "color" Brand.legoBlack
-                    , Attr.style "font-weight" "800"
-                    , Attr.style "font-size" "13px"
-                    , Attr.style "cursor" "pointer"
-                    , Attr.style "border" "none"
-                    , Attr.style "display" "inline-flex"
-                    , Attr.style "align-items" "center"
-                    , Attr.style "gap" "6px"
-                    ]
-                    (if model.xboxConnected && not (String.isEmpty (String.trim model.pasteText)) then
-                        [ XboxHints.badgeSmall BtnA, text (RI18n.pasteButtonLabel lang) ]
-
-                     else
-                        [ text (RI18n.pasteButtonLabel lang) ]
-                    )
-                ]
-            , button
-                [ Attr.type_ "button"
-                , onClick CopyBuildCode
-                , Attr.attribute "data-testid" "copy-build-code"
-                , Attr.style "align-self" "flex-start"
-                , Attr.style "padding" "6px 12px"
-                , Attr.style "border-radius" "8px"
-                , Attr.style "background" "rgba(15, 23, 42, 0.8)"
-                , Attr.style "color" Brand.legoWhite
-                , Attr.style "font-weight" "700"
-                , Attr.style "font-size" "12px"
-                , Attr.style "cursor" "pointer"
-                , Attr.style "border" "1px solid rgba(148, 163, 184, 0.3)"
-                ]
-                [ text (RI18n.copyBuildCodeButton lang) ]
-            , case model.pasteError of
-                Just err ->
-                    div [ Attr.style "color" "#ef4444", Attr.style "font-size" "12px" ] [ text err ]
-
-                Nothing ->
-                    text ""
-            , div [ Attr.style "display" "flex", Attr.style "flex-wrap" "wrap", Attr.style "gap" "10px", Attr.style "align-items" "center", Attr.style "padding-top" "6px" ]
-                [ pasteClipboardButton model.xboxConnected lang
-                , button
-                    [ Attr.type_ "button"
-                    , onClick RequestFileUpload
-                    , Attr.style "padding" "8px 14px"
-                    , Attr.style "border-radius" "8px"
-                    , Attr.style "background" "rgba(255, 255, 255, 0.1)"
-                    , Attr.style "border" "1px solid rgba(255, 255, 255, 0.2)"
-                    , Attr.style "color" Brand.legoWhite
-                    , Attr.style "font-size" "12px"
-                    , Attr.style "font-weight" "600"
-                    , Attr.style "cursor" "pointer"
-                    , Attr.style "display" "inline-flex"
-                    , Attr.style "align-items" "center"
-                    , Attr.style "gap" "6px"
-                    ]
-                    (if model.xboxConnected && String.isEmpty (String.trim model.pasteText) then
-                        [ XboxHints.badgeSmall BtnA, text (RI18n.dropZoneButton lang) ]
-
-                     else
-                        [ text ("📂 " ++ RI18n.dropZoneButton lang) ]
-                    )
-                , button
-                    [ Attr.type_ "button"
-                    , onClick OpenQrScanner
-                    , Attr.style "padding" "8px 14px"
-                    , Attr.style "border-radius" "8px"
-                    , Attr.style "background" "rgba(255, 255, 255, 0.1)"
-                    , Attr.style "border" "1px solid rgba(255, 255, 255, 0.2)"
-                    , Attr.style "color" Brand.legoWhite
-                    , Attr.style "font-size" "12px"
-                    , Attr.style "font-weight" "600"
-                    , Attr.style "cursor" "pointer"
-                    , Attr.style "display" "inline-flex"
-                    , Attr.style "align-items" "center"
-                    , Attr.style "gap" "6px"
-                    ]
-                    (if model.xboxConnected then
-                        [ XboxHints.badgeSmall BtnY, text (RI18n.scanQrLabel lang) ]
-
-                     else
-                        [ text ("📷 " ++ RI18n.scanQrLabel lang) ]
-                    )
-                , if model.xboxConnected then
-                    span
-                        [ Attr.style "display" "inline-flex"
-                        , Attr.style "align-items" "center"
-                        , Attr.style "gap" "4px"
-                        , Attr.style "font-size" "12px"
-                        , Attr.style "color" "#cbd5e1"
-                        ]
-                        [ XboxHints.badgeSmall BtnB, text (RI18n.closeDialog lang) ]
-
-                  else
-                    text ""
-                ]
+            , Modal.loadBuildControls
+                { layout = Modal.StackedPanel
+                , pasteText = model.pasteText
+                , pasteError = model.pasteError
+                , placeholder = RI18n.pastePlaceholder lang
+                , inputLabel = RI18n.pastePlaceholder lang
+                , submitLabel = RI18n.pasteButtonLabel lang
+                , pasteClipboardLabel = RI18n.pasteFromClipboard lang
+                , scanQrLabel = RI18n.scanQrLabel lang
+                , uploadFile = Just { label = RI18n.dropZoneButton lang, onUpload = RequestFileUpload }
+                , copyLink = Just { label = RI18n.copyBuildCodeButton lang, onCopy = CopyBuildCode }
+                , hint = Nothing
+                , onPasteTextChanged = PasteTextChanged
+                , onSubmitPaste = SubmitPaste
+                , onPasteFromClipboard = PasteFromClipboard
+                , onOpenQrScanner = OpenQrScanner
+                }
             ]
-        ]
-
-
-{-| The open-build drawer's button that opens a build (a link or LDraw text)
-from the clipboard (`PasteFromClipboard`).
--}
-pasteClipboardButton : Bool -> Language -> Html Msg
-pasteClipboardButton xboxConnected lang =
-    button
-        [ Attr.type_ "button"
-        , onClick PasteFromClipboard
-        , Attr.attribute "data-testid" "paste-clipboard"
-        , Attr.attribute "aria-label" (RI18n.pasteFromClipboard lang)
-        , Attr.title (RI18n.pasteFromClipboard lang)
-        , Attr.style "padding" "8px 14px"
-        , Attr.style "border-radius" "8px"
-        , Attr.style "background" "rgba(255, 255, 255, 0.1)"
-        , Attr.style "border" "1px solid rgba(255, 255, 255, 0.2)"
-        , Attr.style "color" Brand.legoWhite
-        , Attr.style "font-size" "12px"
-        , Attr.style "font-weight" "600"
-        , Attr.style "cursor" "pointer"
-        , Attr.style "display" "inline-flex"
-        , Attr.style "align-items" "center"
-        , Attr.style "gap" "6px"
-        ]
-        [ XboxHints.smallHintOrIcon xboxConnected BtnX (FeatherIcons.clipboard |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [])
-        , span [] [ text (RI18n.pasteFromClipboard lang) ]
         ]
 
 
