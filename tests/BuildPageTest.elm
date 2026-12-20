@@ -138,6 +138,52 @@ suite =
                                     |> Query.has [ Selector.attribute (Attr.attribute "data-layout" "inline") ]
                             ]
                             ()
+               , test "Copy and Paste render on narrow mobile and CopySelected populates clipboard" <|
+                    \_ ->
+                        let
+                            doc =
+                                Document.parse "0 Name: Custom\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+
+                            opened =
+                                Build.init
+                                    { ldrawBase = ""
+                                    , ldrawFallbackBase = ""
+                                    , supportsPointerEvents = True
+                                    , language = Fi
+                                    , width = 360
+                                    , height = 800
+                                    }
+                                    Nothing
+                                    doc
+                                    |> Tuple.first
+
+                            added =
+                                step (AddPart "3001.dat") opened
+
+                            copied =
+                                step CopySelected added
+
+                            toolbar =
+                                Build.view added
+                                    |> Query.fromHtml
+                                    |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "modelling-toolbar") ]
+                        in
+                        Expect.all
+                            [ \_ ->
+                                toolbar
+                                    |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "copy-part-button") ]
+                                    |> Event.simulate Event.click
+                                    |> Event.expect CopySelected
+                            , \_ ->
+                                toolbar
+                                    |> Query.has
+                                        [ Selector.attribute (Attr.attribute "data-testid" "copy-part-button")
+                                        , Selector.attribute (Attr.attribute "aria-label" "Liitä")
+                                        ]
+                            , \_ -> Expect.equal False (Core.hasClipboard added.studio)
+                            , \_ -> Expect.equal True (Core.hasClipboard copied.studio)
+                            ]
+                            ()
                , test "camera globe toggle opens and closes the floating overlay" <|
                     \_ ->
                         let
