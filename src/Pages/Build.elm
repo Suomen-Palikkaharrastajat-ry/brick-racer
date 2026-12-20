@@ -2415,7 +2415,14 @@ partControls model =
                         Nothing
                 , testId = Nothing
                 }
-        , copy = Nothing
+        , copy =
+            Just
+                { enabled = canEditSel
+                , label = tr lang "Copy" "Kopioi"
+                , msg = CopySelected
+                , xboxHint = Nothing
+                , testId = Just "copy-part-button"
+                }
         , paste =
             Just
                 { enabled = True
