@@ -294,6 +294,7 @@ xboxUiAndMenuSuite =
             , touchTuckHeld = False
             , touchDriftHeld = False
             , steerBrakeActive = False
+            , braking = False
             , xboxConnected = xboxConn
             }
 

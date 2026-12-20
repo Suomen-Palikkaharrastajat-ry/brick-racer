@@ -1,11 +1,15 @@
 module Racer.Camera exposing
     ( chaseDistance
     , chaseLookAhead
+    , chaseLookAheadFor
     , cycleMode
     , initGarageCamera
     , initRaceCamera
+    , smartChaseDistance
+    , smartChaseElevation
     , updateGarageCamera
     , updateRaceCamera
+    , updateRaceCameraForViewport
     , updateRaceCameraWithStick
     )
 
@@ -90,8 +94,8 @@ initRaceCamera viewportHeight physics spec =
         |> (\c ->
                 { c
                     | azimuth = physics.yaw + pi
-                    , elevation = 0.28
-                    , distance = chaseDistance radiusM 0.0
+                    , elevation = smartChaseElevation defaultViewportWidth defaultViewportHeight physics spec
+                    , distance = smartChaseDistance defaultViewportWidth defaultViewportHeight radiusM 0.0 + lookAheadDistanceCompensation physics
                     , target = target
                 }
            )
@@ -113,7 +117,7 @@ cycleMode mode =
 -}
 updateRaceCamera : Float -> CameraMode -> PhysicsState -> VehicleSpec -> Camera -> Camera
 updateRaceCamera dt mode physics spec cam =
-    updateRaceCameraWithStick dt mode { rightX = 0, rightY = 0 } physics spec cam
+    updateRaceCameraForViewport dt defaultViewportWidth defaultViewportHeight mode { rightX = 0, rightY = 0 } physics spec cam
 
 
 {-| Update race camera with optional right-stick look/orbit input (`rightX`, `rightY` in `-1..1`).
@@ -125,6 +129,19 @@ releasing it lets the chase spring smoothly recenter behind the car.
 -}
 updateRaceCameraWithStick : Float -> CameraMode -> { rightX : Float, rightY : Float } -> PhysicsState -> VehicleSpec -> Camera -> Camera
 updateRaceCameraWithStick dt mode stick physics spec cam =
+    updateRaceCameraForViewport dt defaultViewportWidth defaultViewportHeight mode stick physics spec cam
+
+
+{-| Update race camera accounting for viewport aspect ratio, car height, terrain
+grade, nose-down pitch, and optional right-stick look/orbit input (`rightX`,
+`rightY` in `-1..1`).
+
+On narrow/portrait viewports and taller builds the chase camera lifts higher
+and pulls back slightly so both the player's car and the road ahead stay clear.
+
+-}
+updateRaceCameraForViewport : Float -> Int -> Int -> CameraMode -> { rightX : Float, rightY : Float } -> PhysicsState -> VehicleSpec -> Camera -> Camera
+updateRaceCameraForViewport dt width height mode stick physics spec cam =
     let
         stickActive =
             abs stick.rightX > 0.05 || abs stick.rightY > 0.05
@@ -159,17 +176,17 @@ updateRaceCameraWithStick dt mode stick physics spec cam =
                     else
                         physics.yaw + pi - physics.yawRate * 0.09
 
-                -- A little above the car so its shape reads, higher on steep slopes so the
-                -- road stays in view, and a touch lower at speed for a faster feel.
+                -- Lift higher for taller builds, narrow/portrait screens, steep grades,
+                -- and nose-down crests so the car and the road ahead stay clear.
                 desiredEl =
-                    clamp 0.2 0.5 (0.3 + physics.gradeRatio * 0.34 - clamp 0.0 chaseSpeedDropRad (speed * 0.0015))
+                    smartChaseElevation width height physics spec
 
                 desiredDist =
                     if onLoop then
-                        chaseDistance radiusM speed + 1.2
+                        smartChaseDistance width height radiusM speed + 1.2
 
                     else
-                        chaseDistance radiusM speed
+                        smartChaseDistance width height radiusM speed + lookAheadDistanceCompensation physics
 
                 -- The aim leads towards the way the nose is turning, so the car sits
                 -- off-centre in the turn and the road ahead of it stays in view.
@@ -248,19 +265,116 @@ updateRaceCameraWithStick dt mode stick physics spec cam =
                 movedCam
 
 
-{-| Point the chase camera aims at: part way up the car and a little ahead of
-it, following the road's grade so the car stays centred on steep stretches
-instead of sliding down the screen.
+{-| Point the chase camera aims at: part way up the car and ahead of it,
+scaling with speed and downhill grade so the road ahead stays in view while
+the car remains framed on screen.
 -}
 chaseAimPoint : PhysicsState -> Float -> Vec3
 chaseAimPoint physics carCenterHeight =
     let
         fwd =
             Physics.forwardVector physics.yaw
+
+        lookAhead =
+            chaseLookAheadFor physics
     in
     physics.position
-        |> Vec3.add (vec3 0 (carCenterHeight * chaseAimHeight + 0.08 - chaseLookAhead * physics.gradeRatio) 0)
-        |> Vec3.add (Vec3.scale chaseLookAhead fwd)
+        |> Vec3.add (vec3 0 (carCenterHeight * chaseAimHeight + 0.08 - lookAhead * physics.gradeRatio) 0)
+        |> Vec3.add (Vec3.scale lookAhead fwd)
+
+
+{-| Default reference viewport dimensions used by `updateRaceCamera` and
+`updateRaceCameraWithStick` when callers do not pass explicit dimensions.
+-}
+defaultViewportWidth : Int
+defaultViewportWidth =
+    1280
+
+
+defaultViewportHeight : Int
+defaultViewportHeight =
+    720
+
+
+{-| Physical car height in metres derived from its LDraw bounds.
+-}
+carHeightMeters : VehicleSpec -> Float
+carHeightMeters spec =
+    max 0.35 (lduToMeters (Vec3.getY spec.boundsMaxLdu - Vec3.getY spec.boundsMinLdu))
+
+
+{-| Target chase elevation (rad) accounting for car height, viewport aspect
+ratio, terrain grade, nose-down pitch, and speed.
+-}
+smartChaseElevation : Int -> Int -> PhysicsState -> VehicleSpec -> Float
+smartChaseElevation width height physics spec =
+    let
+        speed =
+            Vec3.length physics.velocity
+
+        carHeightM =
+            carHeightMeters spec
+
+        aspect =
+            toFloat (max 1 width) / toFloat (max 1 height)
+
+        heightBoost =
+            clamp 0.0 0.14 ((carHeightM - 0.6) * 0.16)
+
+        portraitBoost =
+            if aspect < 1.1 then
+                clamp 0.0 0.12 ((1.1 - aspect) * 0.18)
+
+            else
+                0.0
+
+        noseDownBoost =
+            max 0.0 -physics.pitch * 0.15
+
+        speedDrop =
+            clamp 0.0 chaseSpeedDropRad (speed * 0.0015)
+    in
+    clamp 0.28 0.62 (0.34 + heightBoost + portraitBoost + physics.gradeRatio * 0.34 + noseDownBoost - speedDrop)
+
+
+{-| Chase camera distance (m) behind its target for viewport `(width, height)`,
+car bounding radius `radiusM`, and `speedMps`.
+-}
+smartChaseDistance : Int -> Int -> Float -> Float -> Float
+smartChaseDistance width height radiusM speedMps =
+    let
+        aspect =
+            toFloat (max 1 width) / toFloat (max 1 height)
+
+        portraitDistBoost =
+            if aspect < 1.1 then
+                clamp 0.0 0.65 ((1.1 - aspect) * 0.85)
+
+            else
+                0.0
+    in
+    chaseDistance radiusM speedMps + portraitDistBoost
+
+
+{-| Forward look-ahead distance (m) ahead of the car, scaling gently with
+speed and downhill grade.
+-}
+chaseLookAheadFor : PhysicsState -> Float
+chaseLookAheadFor physics =
+    let
+        speed =
+            Vec3.length physics.velocity
+    in
+    0.45 + clamp 0.0 0.9 (speed * 0.028) + clamp 0.0 0.6 (physics.gradeRatio * 1.4)
+
+
+{-| Extra camera pull-back (m) that compensates when `chaseLookAheadFor` shifts
+the aim point ahead of the baseline `chaseLookAhead`, preventing the camera
+from moving into the rear of the car at high speed or on steep slopes.
+-}
+lookAheadDistanceCompensation : PhysicsState -> Float
+lookAheadDistanceCompensation physics =
+    max 0.0 (chaseLookAheadFor physics - chaseLookAhead) * 1.55
 
 
 {-| Chase camera distance (m) behind its target for a car of bounding radius

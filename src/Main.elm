@@ -1,4 +1,4 @@
-module Main exposing (Flags, Model, Msg(..), Page(..), connectionOverlay, continueSoloHash, init, main, update)
+module Main exposing (Flags, Model, Msg(..), Page(..), connectionOverlay, continueSoloHash, init, main, sampleP1Input, update)
 
 {-| Top-level Elm Architecture entry point for Brick Racer (`brick-racer`).
 
@@ -3306,6 +3306,28 @@ stepRaceFrame dt race model =
 
         decayedShake =
             race.shake * max 0.0 (1.0 - dt * 5.0)
+
+        isWideViewport =
+            model.viewportWidth >= model.viewportHeight
+
+        ( p1CamW, p1CamH ) =
+            case race.player2 of
+                Just _ ->
+                    if isWideViewport then
+                        ( model.viewportWidth // 2, model.viewportHeight )
+
+                    else
+                        ( model.viewportWidth, model.viewportHeight // 2 )
+
+                Nothing ->
+                    ( model.viewportWidth, model.viewportHeight )
+
+        ( p2CamW, p2CamH ) =
+            if isWideViewport then
+                ( model.viewportWidth - (model.viewportWidth // 2), model.viewportHeight )
+
+            else
+                ( model.viewportWidth, model.viewportHeight - (model.viewportHeight // 2) )
     in
     case race.subPhase of
         CountdownPhase rem lastBeep ->
@@ -3314,7 +3336,7 @@ stepRaceFrame dt race model =
                     rem - dt
 
                 nextCam =
-                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 race.physics race.vehicle race.camera
+                    RacerCamera.updateRaceCameraForViewport dt p1CamW p1CamH race.cameraMode stick1 race.physics race.vehicle race.camera
 
                 curInt =
                     max 0 (ceiling nextRem)
@@ -3342,7 +3364,7 @@ stepRaceFrame dt race model =
                             (\p2 ->
                                 let
                                     p2Cam =
-                                        RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 p2.physics p2.vehicle p2.camera
+                                        RacerCamera.updateRaceCameraForViewport dt p2CamW p2CamH race.cameraMode stick2 p2.physics p2.vehicle p2.camera
                                 in
                                 { p2
                                     | subPhase = nextSubPhase
@@ -3372,7 +3394,7 @@ stepRaceFrame dt race model =
                     rem - dt
 
                 nextCam =
-                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 race.physics race.vehicle race.camera
+                    RacerCamera.updateRaceCameraForViewport dt p1CamW p1CamH race.cameraMode stick1 race.physics race.vehicle race.camera
             in
             if nextRem <= 0.0 then
                 let
@@ -3438,7 +3460,7 @@ stepRaceFrame dt race model =
                     }
 
                 nextCam =
-                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 nextP1Phys race.vehicle race.camera
+                    RacerCamera.updateRaceCameraForViewport dt p1CamW p1CamH race.cameraMode stick1 nextP1Phys race.vehicle race.camera
 
                 ( extraDebris, nextSeed ) =
                     if nextTimer < 2.5 && modBy 8 (round (nextTimer * 60.0)) == 0 then
@@ -3467,7 +3489,7 @@ stepRaceFrame dt race model =
                                     }
 
                                 p2Cam =
-                                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 nextP2Phys p2.vehicle p2.camera
+                                    RacerCamera.updateRaceCameraForViewport dt p2CamW p2CamH race.cameraMode stick2 nextP2Phys p2.vehicle p2.camera
                             in
                             Just { p2 | physics = nextP2Phys, camera = p2Cam }
 
@@ -3518,7 +3540,7 @@ stepRaceFrame dt race model =
                     max race.topSpeedKmh instSpeedKmh
 
                 nextCam =
-                    RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick1 nextPhysics race.vehicle race.camera
+                    RacerCamera.updateRaceCameraForViewport dt p1CamW p1CamH race.cameraMode stick1 nextPhysics race.vehicle race.camera
 
                 ( nextP2, p2Sfx, p2Smashes ) =
                     case race.player2 of
@@ -3539,7 +3561,7 @@ stepRaceFrame dt race model =
                                             p2Rem - dt
 
                                         p2Cam =
-                                            RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 p2.physics p2.vehicle p2.camera
+                                            RacerCamera.updateRaceCameraForViewport dt p2CamW p2CamH race.cameraMode stick2 p2.physics p2.vehicle p2.camera
                                     in
                                     if p2NextRem <= 0.0 then
                                         let
@@ -3609,7 +3631,7 @@ stepRaceFrame dt race model =
                                             max p2.topSpeedKmh p2SpeedKmh
 
                                         p2Cam =
-                                            RacerCamera.updateRaceCameraWithStick dt race.cameraMode stick2 p2NextPhys p2.vehicle p2.camera
+                                            RacerCamera.updateRaceCameraForViewport dt p2CamW p2CamH race.cameraMode stick2 p2NextPhys p2.vehicle p2.camera
 
                                         p2Crash =
                                             List.filterMap
@@ -5702,6 +5724,7 @@ view model =
                                     , touchTuckHeld = False
                                     , touchDriftHeld = False
                                     , steerBrakeActive = False
+                                    , braking = (sampleP2Input model).brake > 0
                                     , xboxConnected = Gamepad.isConnected model.gamepad2
                                     }
                                 }
@@ -5748,6 +5771,7 @@ view model =
                         , touchTuckHeld = model.touch.tuck
                         , touchDriftHeld = model.touch.drift
                         , steerBrakeActive = TouchBrake.braking model.touch.steerTouch
+                        , braking = (sampleP1Input model).brake > 0
                         , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
                         }
                         { onGoMenu = BackToMenu
