@@ -6,11 +6,13 @@ duplicate or regroup it leave the build as it was, while parts added from the
 dock can still be turned and deleted.
 -}
 
+import Browser.Dom as Dom
 import Expect
 import Game.BuilderCamera as BuilderCamera
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
 import LDraw.Document as Document exposing (Document)
+import Main
 import Math.Matrix4 as Mat4
 import Pages.Build as Build exposing (Msg(..))
 import Racer.Editor as Editor exposing (Base)
@@ -175,6 +177,56 @@ suite =
                                 Query.fromHtml (Build.view closedAgain)
                                     |> Query.findAll [ Selector.attribute (Attr.attribute "data-testid" "camera-globe-overlay") ]
                                     |> Query.count (Expect.equal 0)
+                            ]
+                            ()
+               , test "GotDomViewport and ViewportResized resize BuildPage to match window viewport" <|
+                    \_ ->
+                        let
+                            garageFlags : Main.Flags
+                            garageFlags =
+                                { ldrawBase = ""
+                                , ldrawFallbackBase = ""
+                                , indicesBase = ""
+                                , initialHash = "#garage"
+                                , initialBytes = Nothing
+                                , predecodedInitialBytes = Nothing
+                                , coarsePointer = True
+                                , language = "en"
+                                , savedAudioMuted = False
+                                , savedLeaderboardJson = ""
+                                , baseUrl = "https://pienajot.palikkaharrastajat.fi/"
+                                , supportsPointerEvents = True
+                                }
+
+                            viewportOf : Float -> Float -> Dom.Viewport
+                            viewportOf w h =
+                                { scene = { width = w, height = h }
+                                , viewport = { x = 0, y = 0, width = w, height = h }
+                                }
+
+                            opened =
+                                Main.init garageFlags |> Tuple.first
+
+                            afterDomViewport =
+                                Main.update (Main.GotDomViewport (viewportOf 390 844)) opened |> Tuple.first
+
+                            afterResize =
+                                Main.update (Main.ViewportResized { width = 844, height = 390 }) afterDomViewport |> Tuple.first
+
+                            pageSize : Main.Model -> Maybe ( Int, Int )
+                            pageSize m =
+                                case m.page of
+                                    Main.BuildPage build ->
+                                        Just ( build.width, build.height )
+
+                                    _ ->
+                                        Nothing
+                        in
+                        Expect.all
+                            [ \_ -> Expect.equal ( 390, 844 ) ( afterDomViewport.viewportWidth, afterDomViewport.viewportHeight )
+                            , \_ -> Expect.equal (Just ( 390, 844 )) (pageSize afterDomViewport)
+                            , \_ -> Expect.equal ( 844, 390 ) ( afterResize.viewportWidth, afterResize.viewportHeight )
+                            , \_ -> Expect.equal (Just ( 844, 390 )) (pageSize afterResize)
                             ]
                             ()
                , test "TidyUp preserves starter base integrity when a fix targets a locked base" <|
