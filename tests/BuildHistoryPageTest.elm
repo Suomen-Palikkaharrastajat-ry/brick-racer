@@ -52,7 +52,7 @@ step msg model =
 -}
 autoSave : Int -> Build.Model -> Build.Model
 autoSave at model =
-    step (AutoSave model.revision (Time.millisToPosix at)) model
+    step (AutoSave model.historySession.revision (Time.millisToPosix at)) model
 
 
 partCount : Build.Model -> Int
@@ -96,7 +96,7 @@ suite =
                     \_ ->
                         let
                             stale =
-                                edited.revision
+                                edited.historySession.revision
                         in
                         edited
                             |> step (AddPart "3001.dat")
