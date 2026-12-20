@@ -7,7 +7,7 @@ edit, and `SetStepSize` picks the step.
 -}
 
 import Expect
-import Game.MoveMode exposing (StepSize(..))
+import Html.Attributes as Attr
 import I18n
 import LDraw.Document as Document
 import Math.Matrix4 as Mat4
@@ -16,7 +16,10 @@ import Racer.Editor as Editor exposing (Base)
 import Set
 import Studio.Core as Core
 import Studio.Shortcuts as StudioShortcuts
+import Studio.Step exposing (StepSize(..))
 import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
 import Time
 
 
@@ -127,6 +130,28 @@ tests base =
                 Expect.equal
                     [ 24, 8, 1 ]
                     [ moveUpBy Stud oneBrick, moveUpBy HalfStud oneBrick, moveUpBy Bit oneBrick ]
+        , test "narrow phone renders 2-row movement toolbar with Undo, Redo, step sizes, and Done" <|
+            \_ ->
+                let
+                    narrowMove =
+                        oneBrick
+                            |> Build.resize 360 800
+                            |> Tuple.first
+                            |> step OpenMoveMode
+
+                    toolbar =
+                        Build.view narrowMove
+                            |> Query.fromHtml
+                            |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "movement-toolbar") ]
+                in
+                Expect.all
+                    [ \_ -> Query.has [ Selector.style "flex-direction" "column" ] toolbar
+                    , \_ -> Query.has [ Selector.attribute (Attr.attribute "aria-label" "Undo") ] toolbar
+                    , \_ -> Query.has [ Selector.attribute (Attr.attribute "aria-label" "Redo") ] toolbar
+                    , \_ -> Query.has [ Selector.attribute (Attr.attribute "aria-label" "Done") ] toolbar
+                    , \_ -> Query.has [ Selector.text "1", Selector.text "½", Selector.text "Bit" ] toolbar
+                    ]
+                    ()
         ]
 
 

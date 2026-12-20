@@ -10,7 +10,6 @@ import Expect
 import Game.Gamepad as Gamepad
 import Game.GraphicsLoss as GraphicsLoss
 import Game.MapParams as Map
-import Game.MoveMode exposing (StepSize(..))
 import Game.Multiplayer as Multiplayer
 import Game.Quality exposing (QualityMode(..), QualityTier(..))
 import Html
@@ -38,6 +37,7 @@ import Racer.TerrainMesh as TerrainMesh
 import Racer.Track as Track
 import Racer.Types exposing (CameraMode(..), RaceMode(..))
 import Studio.Core as Core
+import Studio.Step exposing (StepSize(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector
