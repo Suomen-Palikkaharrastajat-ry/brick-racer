@@ -686,8 +686,11 @@ renderRaceViewportMultiWithQuality qualityOpts bundle track cars props shadowMes
                 ++ debrisEntities
                 ++ precipitationEntities
 
+        useAntialias =
+            Quality.antialiasEnabled qualityOpts.quality qualityOpts.renderScale
+
         webglOptions =
-            if enableEdges then
+            if useAntialias then
                 [ WebGL.alpha False
                 , WebGL.depth 1
                 , WebGL.antialias

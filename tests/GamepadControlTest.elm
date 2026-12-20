@@ -12,6 +12,7 @@ import Game.GraphicsLoss as GraphicsLoss
 import Game.MapParams as Map
 import Game.MoveMode exposing (StepSize(..))
 import Game.Multiplayer as Multiplayer
+import Game.Quality exposing (QualityMode(..), QualityTier(..))
 import Html
 import Html.Attributes as Attr
 import I18n exposing (Language(..))
@@ -217,6 +218,8 @@ xboxUiAndMenuSuite =
             , playMode = playMode
             , noDamage = False
             , showGhost = True
+            , qualityMode = Auto
+            , effectiveQuality = Balanced
             , audioMuted = False
             , roomCode = ""
             , multiplayer = Nothing
@@ -251,6 +254,7 @@ xboxUiAndMenuSuite =
             , onSelectPlayerSlot = NoOpSlot
             , onToggleNoDamage = NoOp
             , onToggleShowGhost = NoOp
+            , onCycleQualityMode = NoOp
             , onToggleFullscreen = NoOp
             , onToggleAudio = NoOp
             , onToggleLanguage = NoOp

@@ -119,6 +119,12 @@ module Racer.I18n exposing
     , qrScanSailsLink
     , qrShareCaption
     , qrTooLarge
+    , qualityAutoLabel
+    , qualityBalancedLabel
+    , qualityHighLabel
+    , qualityLowLabel
+    , qualityModeLabel
+    , qualityStatusLabel
     , raceAgainButton
     , raceAnywayButton
     , racersHeading
@@ -2468,3 +2474,75 @@ garageHelpControls lang =
 
         En ->
             "Controller (Xbox): D-Pad/LS navigate, A select, X edit car, Y random track, LB/RB P1/P2, Start help. In race: LS steer, RT/A aero tuck, LT/X brake, B/LB/RB handbrake, Y respawn."
+
+
+{-| Label for the graphics quality cycling control.
+-}
+qualityModeLabel : Language -> String
+qualityModeLabel lang =
+    case lang of
+        Fi ->
+            "Grafiikka"
+
+        En ->
+            "Graphics"
+
+
+{-| Label for automatic adaptive graphics quality.
+-}
+qualityAutoLabel : Language -> String
+qualityAutoLabel lang =
+    case lang of
+        Fi ->
+            "Automaattinen"
+
+        En ->
+            "Auto"
+
+
+{-| Label for the High graphics quality tier.
+-}
+qualityHighLabel : Language -> String
+qualityHighLabel lang =
+    case lang of
+        Fi ->
+            "Korkea"
+
+        En ->
+            "High"
+
+
+{-| Label for the Balanced graphics quality tier.
+-}
+qualityBalancedLabel : Language -> String
+qualityBalancedLabel lang =
+    case lang of
+        Fi ->
+            "Tasapainoinen"
+
+        En ->
+            "Balanced"
+
+
+{-| Label for the Low graphics quality tier.
+-}
+qualityLowLabel : Language -> String
+qualityLowLabel lang =
+    case lang of
+        Fi ->
+            "Kevyt"
+
+        En ->
+            "Low"
+
+
+{-| Combined status text for the active graphics quality mode (plus the active
+tier in parentheses when `auto` is selected).
+-}
+qualityStatusLabel : Language -> String -> String -> String
+qualityStatusLabel lang modeLabel activeTierLabel =
+    if modeLabel == qualityAutoLabel lang then
+        qualityModeLabel lang ++ ": " ++ modeLabel ++ " (" ++ activeTierLabel ++ ")"
+
+    else
+        qualityModeLabel lang ++ ": " ++ modeLabel

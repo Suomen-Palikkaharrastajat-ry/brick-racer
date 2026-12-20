@@ -25,7 +25,7 @@ import Game.Multiplayer as Multiplayer exposing (Connection, Role(..), RoomState
 import Game.MultiplayerUI as MultiplayerUI
 import Game.PartLoading as PartLoading
 import Game.Ports as GamePorts
-import Game.Quality as Quality exposing (QualityTier(..))
+import Game.Quality as Quality exposing (QualityMode(..), QualityTier(..))
 import Game.XboxHints as XboxHints exposing (Button(..))
 import Html exposing (Html, button, div, h1, span, text)
 import Html.Attributes as Attr
@@ -319,6 +319,7 @@ type alias Model =
     , playerTwoCar : Maybe PlayerTwoCar
     , page : Page
     , safeMode : Bool
+    , qualityMode : QualityMode
     , quality : Maybe QualityTier
     , frameGuard : FrameGuard
     , frameMonitor : Quality.FrameMonitor
@@ -393,6 +394,8 @@ type Msg
     | BuildHistoryLoaded String
     | SafeModeChanged Bool
     | QualityLoaded String
+    | QualityModeLoaded String
+    | CycleQualityMode
     | QualityStepDown String
     | FileLoadError String
     | HashChanged String
@@ -614,6 +617,7 @@ init flags =
                 , playerTwoCar = Nothing
                 , page = SetupPage (initGarageState initPreset lang)
                 , safeMode = False
+                , qualityMode = Auto
                 , quality = Nothing
                 , frameGuard = FrameGuard.init
                 , frameMonitor = Quality.initMonitor
@@ -1344,49 +1348,95 @@ updateRace msg model =
                     effectiveQuality nextModel
             in
             ( { nextModel
-                | quality = Just tier
-                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) nextModel.frameGuard
+                | frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) nextModel.frameGuard
               }
             , Cmd.none
             )
 
         QualityLoaded raw ->
             let
-                detected =
-                    Quality.fromString raw
+                nextModel =
+                    { model | quality = Quality.fromString raw }
 
                 tier =
-                    Quality.initialTier
-                        { safeMode = model.safeMode
-                        , isMobile = model.showTouchControls
-                        , detected = detected
-                        }
+                    effectiveQuality nextModel
             in
-            ( { model
-                | quality = Just tier
-                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
+            ( { nextModel
+                | frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
               }
             , Cmd.none
             )
 
-        QualityStepDown _ ->
-            let
-                current =
-                    effectiveQuality model
+        QualityModeLoaded raw ->
+            case Quality.modeFromString raw of
+                Just mode ->
+                    let
+                        nextModel =
+                            { model | qualityMode = mode }
 
-                nextTier =
-                    Quality.stepDown current
+                        tier =
+                            effectiveQuality nextModel
+
+                        nextGuard =
+                            if Quality.isAdaptive mode then
+                                FrameGuard.limit (Quality.renderScaleCeiling tier) model.frameGuard
+
+                            else
+                                FrameGuard.limit (Quality.renderScaleCeiling tier) FrameGuard.init
+                    in
+                    ( { nextModel
+                        | frameGuard = nextGuard
+                        , frameMonitor = Quality.initMonitor
+                      }
+                    , Cmd.none
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        CycleQualityMode ->
+            let
+                nextMode =
+                    Quality.nextMode model.qualityMode
+
+                nextModel =
+                    { model | qualityMode = nextMode }
+
+                tier =
+                    effectiveQuality nextModel
             in
-            if nextTier == current then
+            ( { nextModel
+                | frameGuard = FrameGuard.limit (Quality.renderScaleCeiling tier) FrameGuard.init
+                , frameMonitor = Quality.initMonitor
+              }
+            , Cmd.batch
+                [ GamePorts.setQualityMode (Quality.modeToString nextMode)
+                , GamePorts.qualityTierChanged (Quality.toString tier)
+                ]
+            )
+
+        QualityStepDown _ ->
+            if not (Quality.isAdaptive model.qualityMode) then
                 ( model, Cmd.none )
 
             else
-                ( { model
-                    | quality = Just nextTier
-                    , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) model.frameGuard
-                  }
-                , GamePorts.qualityTierChanged (Quality.toString nextTier)
-                )
+                let
+                    current =
+                        effectiveQuality model
+
+                    nextTier =
+                        Quality.stepDown current
+                in
+                if nextTier == current then
+                    ( model, Cmd.none )
+
+                else
+                    ( { model
+                        | quality = Just nextTier
+                        , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) model.frameGuard
+                      }
+                    , GamePorts.qualityTierChanged (Quality.toString nextTier)
+                    )
 
         BuildHistoryLoaded json ->
             let
@@ -2055,16 +2105,41 @@ updateRace msg model =
         GraphicsLost ->
             case model.page of
                 RacePage race ->
+                    let
+                        adaptive =
+                            Quality.isAdaptive model.qualityMode
+
+                        nextQuality =
+                            if adaptive then
+                                Just Low
+
+                            else
+                                model.quality
+
+                        nextGuard =
+                            if adaptive then
+                                FrameGuard.limit (Quality.renderScaleCeiling Low) model.frameGuard
+
+                            else
+                                model.frameGuard
+
+                        qualityCmd =
+                            if adaptive then
+                                GamePorts.qualityTierChanged (Quality.toString Low)
+
+                            else
+                                Cmd.none
+                    in
                     ( { model
                         | page = RacePage { race | graphics = GraphicsLoss.lost race.graphics }
-                        , quality = Just Low
-                        , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling Low) model.frameGuard
+                        , quality = nextQuality
+                        , frameGuard = nextGuard
                         , pressedKeys = Set.empty
                         , touch = emptyTouch
                         , gamepad1 = Gamepad.release model.gamepad1
                         , gamepad2 = Gamepad.release model.gamepad2
                       }
-                    , Cmd.batch [ silenceAudioCmd, GamePorts.qualityTierChanged (Quality.toString Low) ]
+                    , Cmd.batch [ silenceAudioCmd, qualityCmd ]
                     )
 
                 _ ->
@@ -2257,6 +2332,7 @@ handlePageGamepad raw model =
                                    )
                                 ++ [ Garage.FocusNoDamage
                                    , Garage.FocusShowGhost
+                                   , Garage.FocusQualityMode
                                    , Garage.FocusAudio
                                    , Garage.FocusFullscreen
                                    , Garage.FocusLanguage
@@ -2328,6 +2404,9 @@ handlePageGamepad raw model =
 
                                 Garage.FocusShowGhost ->
                                     update ToggleShowGhost m1
+
+                                Garage.FocusQualityMode ->
+                                    update CycleQualityMode m1
 
                                 Garage.FocusSlotP1 ->
                                     update (SelectPlayerSlot Garage.SlotPlayer1) m1
@@ -2676,42 +2755,47 @@ stepFrame deltaMs model =
 
         RacePage race ->
             let
-                nextGuard =
-                    FrameGuard.record deltaMs model.frameGuard
-
-                renderScale =
-                    toFloat (FrameGuard.scaled nextGuard 1000) / 1000
-
-                ( nextMonitor, shouldStepDown ) =
-                    Quality.recordFrame deltaMs renderScale model.frameMonitor
-
-                currentTier =
-                    effectiveQuality model
-
-                nextTier =
-                    if shouldStepDown then
-                        Quality.stepDown currentTier
-
-                    else
-                        currentTier
-
                 ( qualityModel, qualityCmd ) =
-                    if shouldStepDown && nextTier /= currentTier then
-                        ( { model
-                            | quality = Just nextTier
-                            , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) nextGuard
-                            , frameMonitor = nextMonitor
-                          }
-                        , GamePorts.qualityTierChanged (Quality.toString nextTier)
-                        )
+                    if Quality.isAdaptive model.qualityMode && not model.safeMode then
+                        let
+                            nextGuard =
+                                FrameGuard.record deltaMs model.frameGuard
+
+                            renderScale =
+                                toFloat (FrameGuard.scaled nextGuard 1000) / 1000
+
+                            ( nextMonitor, shouldStepDown ) =
+                                Quality.recordFrame deltaMs renderScale model.frameMonitor
+
+                            currentTier =
+                                effectiveQuality model
+
+                            nextTier =
+                                if shouldStepDown then
+                                    Quality.stepDown currentTier
+
+                                else
+                                    currentTier
+                        in
+                        if shouldStepDown && nextTier /= currentTier then
+                            ( { model
+                                | quality = Just nextTier
+                                , frameGuard = FrameGuard.limit (Quality.renderScaleCeiling nextTier) nextGuard
+                                , frameMonitor = nextMonitor
+                              }
+                            , GamePorts.qualityTierChanged (Quality.toString nextTier)
+                            )
+
+                        else
+                            ( { model
+                                | frameGuard = nextGuard
+                                , frameMonitor = nextMonitor
+                              }
+                            , Cmd.none
+                            )
 
                     else
-                        ( { model
-                            | frameGuard = nextGuard
-                            , frameMonitor = nextMonitor
-                          }
-                        , Cmd.none
-                        )
+                        ( model, Cmd.none )
 
                 ( nextModel, raceCmd ) =
                     stepRaceFrame dt race qualityModel
@@ -5347,6 +5431,7 @@ subscriptions model =
         , Ports.buildHistoryLoaded BuildHistoryLoaded
         , Ports.safeModeChanged SafeModeChanged
         , GamePorts.qualityLoaded QualityLoaded
+        , GamePorts.qualityModeLoaded QualityModeLoaded
         , GamePorts.qualityStepDown QualityStepDown
         , GamePorts.hashChanged HashChanged
         , GamePorts.tiltStatus TiltStatusChanged
@@ -5504,6 +5589,8 @@ view model =
                     , playMode = model.playMode
                     , noDamage = model.noDamage
                     , showGhost = model.showGhost
+                    , qualityMode = model.qualityMode
+                    , effectiveQuality = effectiveQuality model
                     , audioMuted = model.audioMuted
                     , roomCode = model.roomCodeInput
                     , multiplayer = model.multiplayer
@@ -5536,6 +5623,7 @@ view model =
                     , onSelectPlayerSlot = SelectPlayerSlot
                     , onToggleNoDamage = ToggleNoDamage
                     , onToggleShowGhost = ToggleShowGhost
+                    , onCycleQualityMode = CycleQualityMode
                     , onToggleFullscreen = ToggleFullscreen
                     , onToggleAudio = ToggleAudioMute
                     , onToggleLanguage = ToggleLanguage
@@ -5971,10 +6059,11 @@ handleCelebrationGamepad race celeb edges model =
 
 effectiveQuality : Model -> QualityTier
 effectiveQuality model =
-    Quality.initialTier
+    Quality.resolveTier
         { safeMode = model.safeMode
         , isMobile = model.showTouchControls
-        , detected = model.quality
+        , mode = model.qualityMode
+        , autoTier = model.quality
         }
 
 

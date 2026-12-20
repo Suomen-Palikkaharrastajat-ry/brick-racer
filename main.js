@@ -9,7 +9,13 @@ import { initFocusTrap } from './vendor/packages/brick-frame-game/runtime/focus-
 import { initWebglRelease } from './vendor/packages/brick-frame-viewport/runtime/webgl-release.js'
 import { installBufferCache } from './vendor/packages/brick-frame-viewport/runtime/webgl-buffer-cache.js'
 import { initWebglRecovery } from './vendor/packages/brick-frame-viewport/runtime/webgl-recovery.js'
-import { bufferCacheOptionsFor, detectInitialQuality, initQualityMonitor } from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
+import {
+  bufferCacheOptionsFor,
+  clearLegacyQualityTier,
+  detectInitialQuality,
+  initQualityMonitor,
+  readQualityMode,
+} from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
 import { createAudioEngine } from './audio.js'
 import { Elm } from './src/Main.elm'
 import { tiltSteerOptions } from './steer-mode.js'
@@ -26,7 +32,10 @@ const crashGuard = await initCrashGuard({
   logPrefix: '[brick-racer]',
 })
 const safeMode = crashGuard.safeMode
-const initialQuality = detectInitialQuality({ storageKey: 'palikkakehys.racer.qualityTier', safeMode })
+const QUALITY_MODE_STORAGE_KEY = 'palikkakehys.racer.qualityMode'
+clearLegacyQualityTier({ storageKey: 'palikkakehys.racer.qualityTier' })
+const initialQualityMode = readQualityMode({ storageKey: QUALITY_MODE_STORAGE_KEY })
+const initialQuality = detectInitialQuality({ modeStorageKey: QUALITY_MODE_STORAGE_KEY, safeMode })
 const notice = createNotice()
 const english = () => readLanguage().startsWith('en')
 
@@ -82,8 +91,9 @@ const { ports, qrScanner } = bootGame({
 })
 
 initQualityMonitor(ports, {
-  storageKey: 'palikkakehys.racer.qualityTier',
+  modeStorageKey: QUALITY_MODE_STORAGE_KEY,
   safeMode,
+  initialMode: initialQualityMode,
   initialTier: initialQuality,
   onLowMemory: (low) => audioEngine?.setLowMemory?.(low),
 })
