@@ -5936,8 +5936,15 @@ buildOutcome build nextBuild buildCmd outcome model =
 
                             Nothing ->
                                 Cmd.none
+
+                    carryCmd =
+                        GamePorts.carryBuildToClub
+                            { game = "racer"
+                            , hash = Ingest.encodeBuildLink doc
+                            , title = title
+                            }
                 in
-                ( nextModel, Cmd.batch [ enterCmd, shareCmd ] )
+                ( nextModel, Cmd.batch [ enterCmd, shareCmd, carryCmd ] )
 
         Build.TriggerFileUpload ->
             ( { model | page = BuildPage nextBuild }, Cmd.batch [ Cmd.map BuildMsg buildCmd, GamePorts.requestFileUpload () ] )

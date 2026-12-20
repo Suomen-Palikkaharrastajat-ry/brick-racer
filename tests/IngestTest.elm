@@ -207,6 +207,13 @@ ingestSuite =
         , test "a #room= hash carries no map" <|
             \_ ->
                 Expect.equal Nothing (Ingest.parseHash "#room=ABCD").map
+        , test "a #build hash opens the builder route with or without payload" <|
+            \_ ->
+                Expect.equal
+                    [ ( True, Nothing ), ( True, Just "abc" ) ]
+                    [ ( (Ingest.parseHash "#build").isGarage, (Ingest.parseHash "#build").base64Payload )
+                    , ( (Ingest.parseHash "#build&b/abc").isGarage, (Ingest.parseHash "#build&b/abc").base64Payload )
+                    ]
         , test "rejects empty input cleanly" <|
             \_ ->
                 Expect.equal (Err EmptyInput) (Ingest.decodeRaceInput Nothing "   ")
