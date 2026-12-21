@@ -1,6 +1,7 @@
 module Racer.MenuIcons exposing
     ( biome
     , dice
+    , musicOff
     , season
     , steepness
     , weather
@@ -140,6 +141,19 @@ steepness s =
         Steep ->
             FeatherIcons.customIcon
                 [ Svg.path [ SvgAttr.d "M2 20h20L2 4z" ] [] ]
+
+
+{-| Feather's music note with a diagonal slash, matching `FeatherIcons.volumeX`
+when background music is muted.
+-}
+musicOff : Icon
+musicOff =
+    FeatherIcons.customIcon
+        [ Svg.path [ SvgAttr.d "M9 18V5l12-2v13" ] []
+        , Svg.circle [ SvgAttr.cx "6", SvgAttr.cy "18", SvgAttr.r "3" ] []
+        , Svg.circle [ SvgAttr.cx "18", SvgAttr.cy "16", SvgAttr.r "3" ] []
+        , Svg.line [ SvgAttr.x1 "2", SvgAttr.y1 "2", SvgAttr.x2 "22", SvgAttr.y2 "22" ] []
+        ]
 
 
 {-| One filled pip of the die.

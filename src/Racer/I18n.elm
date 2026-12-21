@@ -95,6 +95,9 @@ module Racer.I18n exposing
     , menuTitle
     , menuWorldTab
     , metersToNextCheckpointLabel
+    , musicLabel
+    , musicOffLabel
+    , musicOnLabel
     , needsFixBanner
     , needsPolishBanner
     , networkHostGridDesc
@@ -2416,6 +2419,51 @@ audioOffLabel lang =
 
         En ->
             "Sound muted"
+
+
+{-| Action label for the music mute toggle button.
+-}
+musicLabel : Language -> Bool -> String
+musicLabel lang muted =
+    if muted then
+        case lang of
+            Fi ->
+                "Musiikki päälle"
+
+            En ->
+                "Music on"
+
+    else
+        case lang of
+            Fi ->
+                "Musiikki pois"
+
+            En ->
+                "Music off"
+
+
+{-| Status label when background music is enabled.
+-}
+musicOnLabel : Language -> String
+musicOnLabel lang =
+    case lang of
+        Fi ->
+            "Musiikki päällä"
+
+        En ->
+            "Music on"
+
+
+{-| Status label when background music is muted.
+-}
+musicOffLabel : Language -> String
+musicOffLabel lang =
+    case lang of
+        Fi ->
+            "Musiikki pois"
+
+        En ->
+            "Music off"
 
 
 {-| Tooltip / aria-label for the header language toggle button.

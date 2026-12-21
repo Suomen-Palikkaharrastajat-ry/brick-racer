@@ -16,7 +16,7 @@ import {
   initQualityMonitor,
   readQualityMode,
 } from './vendor/packages/brick-frame-game/runtime/quality-monitor.js'
-import { createAudioEngine } from './audio.js'
+import { createAudioEngine, MUSIC_MUTED_KEY, readMusicMuted } from './audio.js'
 import { Elm } from './src/Main.elm'
 import { tiltSteerOptions } from './steer-mode.js'
 
@@ -70,6 +70,7 @@ if (window.matchMedia?.('(pointer: coarse)').matches) {
 // webgl-kernel-patch.mjs); it has to be in place before the first canvas.
 installBufferCache(globalThis, bufferCacheOptionsFor(initialQuality))
 
+const savedMusicMuted = readMusicMuted()
 let audioEngine = null
 
 // Tilt steering is the shared calibrated `tilt-steer.js`: on by default on
@@ -79,7 +80,10 @@ const { ports, qrScanner } = bootGame({
   env: import.meta.env,
   storagePrefix: 'racer',
   createAudioEngine: (muted) => {
-    audioEngine = createAudioEngine(muted, { lowMemory: safeMode || initialQuality === 'low' })
+    audioEngine = createAudioEngine(muted, {
+      lowMemory: safeMode || initialQuality === 'low',
+      musicMuted: savedMusicMuted,
+    })
     return audioEngine
   },
   playerPrefix: 'Racer ',
@@ -111,6 +115,23 @@ initWebglRelease()
 initWebglRecovery({ guard: crashGuard, notice, language: readLanguage })
 window.addEventListener('webglcontextlost', () => console.warn('[brick-racer] WebGL context lost'), true)
 window.addEventListener('webglcontextrestored', () => console.warn('[brick-racer] WebGL context restored'), true)
+
+// Separate music mute (default off): wired like brick-sails (`Ports.setMusicMuted`
+// / `Ports.musicMutedLoaded`) and saved under `palikkakehys.racer.musicMuted`.
+ports?.setMusicMuted?.subscribe((muted) => {
+  try {
+    const next = Boolean(muted)
+    audioEngine?.setMusicMuted?.(next)
+    try {
+      window.localStorage.setItem(MUSIC_MUTED_KEY, next ? '1' : '0')
+    } catch {
+      // Blocked storage: keep the toggle working in memory.
+    }
+  } catch (err) {
+    console.warn('[brick-racer] setMusicMuted failed', err)
+  }
+})
+setTimeout(() => ports?.musicMutedLoaded?.send(savedMusicMuted), 0)
 
 // Keys held when the window loses focus send their key-up elsewhere: the race
 // lets go of its held controls on the blur (`Ports.windowBlurred`).

@@ -28,6 +28,7 @@ import I18n exposing (Language)
 import Json.Decode as Decode
 import Math.Vector3 as Vec3
 import Racer.I18n as RI18n
+import Racer.MenuIcons as MenuIcons
 import Racer.Types exposing (CrashReason(..), PhysicsState, SteeringMechanism(..), VehicleSpec, WheelSpec)
 import Svg exposing (Svg)
 import Svg.Attributes as SvgA
@@ -59,6 +60,7 @@ type alias HudViewData =
     , countdown : Maybe Float
     , crashRecovery : Maybe { timer : Float, reason : CrashReason }
     , audioMuted : Bool
+    , musicMuted : Bool
     , splitDelta : Maybe Float
     , splitFlash : Maybe Float
     , hudAlert : Maybe HudAlert
@@ -81,6 +83,7 @@ type alias HudActions msg =
     { onGoMenu : msg
     , onRespawnCheckpoint : msg
     , onToggleAudio : msg
+    , onToggleMusic : msg
     , onTouchSteerLeft : Bool -> msg
     , onTouchSteerRight : Bool -> msg
     , onTouchBrake : Bool -> msg
@@ -173,6 +176,9 @@ viewToolbar data actions =
 
             else
                 RI18n.audioUnmutedLabel data.language
+
+        musicLabel =
+            RI18n.musicLabel data.language data.musicMuted
     in
     div [ Attr.attribute "data-testid" "hud-toolbar", Tw.classes [ Tw.pointer_events_auto, Tw.flex, Tw.items_center, Tw.gap Th.s2 ] ]
         [ hudIconBtnWith actions.onToggleAudio
@@ -185,7 +191,46 @@ viewToolbar data actions =
                 FeatherIcons.volume2
             )
             audioLabel
+        , viewMusicButton data.musicMuted musicLabel actions.onToggleMusic
         ]
+
+
+viewMusicButton : Bool -> String -> msg -> Html msg
+viewMusicButton musicMuted labelText clickMsg =
+    let
+        ic =
+            if musicMuted then
+                MenuIcons.musicOff
+
+            else
+                FeatherIcons.music
+    in
+    button
+        [ Attr.type_ "button"
+        , onClick clickMsg
+        , Attr.attribute "data-testid" "hud-music-mute"
+        , Attr.attribute "aria-pressed"
+            (if musicMuted then
+                "true"
+
+             else
+                "false"
+            )
+        , Attr.title labelText
+        , Attr.attribute "aria-label" labelText
+        , Attr.style "cursor" "pointer"
+        , Attr.style "display" "flex"
+        , Attr.style "align-items" "center"
+        , Attr.style "justify-content" "center"
+        , Attr.style "width" "2.5rem"
+        , Attr.style "height" "2.5rem"
+        , Attr.style "border-radius" "0.75rem"
+        , Attr.style "border" "1px solid rgba(148, 163, 184, 0.28)"
+        , Attr.style "background" "rgba(15, 23, 42, 0.78)"
+        , Attr.style "color" "#ffffff"
+        , Attr.style "pointer-events" "auto"
+        ]
+        [ ic |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [] ]
 
 
 {-| Whether the on-screen steering and brake pads are shown: only while the

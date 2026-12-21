@@ -9,9 +9,11 @@ import assert from 'node:assert/strict'
 import { existsSync, statSync } from 'node:fs'
 import {
   createAudioEngine,
+  MUSIC_MUTED_KEY,
   MUSIC_TRACKS,
   SFX_FILES,
   SFX_LIMITS,
+  readMusicMuted,
   resolveSfxEvent,
   selectAudioExt,
 } from './audio.js'
@@ -323,5 +325,67 @@ test('lowMemory and musicMuted skip music while SFX buffers still play and free 
     ctx.advance(2.0)
     assert.equal(engine.sfxPool.size, 0)
     assert.equal(ctx.live, baseline)
+  })
+})
+
+test('readMusicMuted defaults to muted (off) and respects saved toggle choice', () => {
+  const store = new Map()
+  const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null) }
+  const broken = {
+    getItem() {
+      throw new Error('storage blocked')
+    },
+  }
+
+  assert.equal(readMusicMuted(storage), true)
+  assert.equal(readMusicMuted(broken), true)
+
+  store.set(MUSIC_MUTED_KEY, '0')
+  assert.equal(readMusicMuted(storage), false)
+
+  store.set(MUSIC_MUTED_KEY, '1')
+  assert.equal(readMusicMuted(storage), true)
+})
+
+test('setMusicMuted(false) enables race music after starting muted by default', async () => {
+  await withWindow(async () => {
+    const fetched = []
+    const engine = createAudioEngine(false, {
+      musicMuted: true,
+      fetchImpl: mockFetch(fetched),
+      ext: 'm4a',
+      baseUrl: './audio/',
+    })
+    engine.unlock()
+    await flush()
+
+    engine.updateContinuous({
+      active: true,
+      windGain: 0.3,
+      windHz: 500,
+      rumbleGain: 0.2,
+      rumbleHz: 100,
+      clatterGain: 0,
+      scrapeGain: 0,
+    })
+    await flush()
+    assert.equal(engine.currentMusicId, null)
+
+    engine.setMusicMuted(false)
+    engine.updateContinuous({
+      active: true,
+      windGain: 0.3,
+      windHz: 500,
+      rumbleGain: 0.2,
+      rumbleHz: 100,
+      clatterGain: 0,
+      scrapeGain: 0,
+    })
+    await flush()
+    assert.equal(engine.currentMusicId, MUSIC_TRACKS[0])
+
+    engine.setMusicMuted(true)
+    engine.ctx.advance(0.4)
+    assert.equal(engine.currentMusicId, null)
   })
 })

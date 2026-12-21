@@ -100,6 +100,7 @@ hudDataWith lang isBraking =
     , countdown = Nothing
     , crashRecovery = Nothing
     , audioMuted = False
+    , musicMuted = True
     , splitDelta = Nothing
     , splitFlash = Nothing
     , hudAlert = Nothing
@@ -121,6 +122,7 @@ hudActions =
     { onGoMenu = NoOp
     , onRespawnCheckpoint = NoOp
     , onToggleAudio = NoOp
+    , onToggleMusic = NoOp
     , onTouchSteerLeft = \_ -> NoOp
     , onTouchSteerRight = \_ -> NoOp
     , onTouchBrake = BrakeSet
@@ -203,21 +205,24 @@ suite =
                         ()
             ]
         , describe "Backward tilt braking in race input"
-            [ test "TiltPitch.receive moves to Backward past 14° and returns to Level inside 7°" <|
+            [ test "TiltPitch.receive stays Level at 17°, moves to Backward past 22°, and returns to Level inside 12°" <|
                 \_ ->
                     let
                         neutral =
                             TiltPitch.init |> TiltPitch.receive 45.0
 
-                        tiltedBack =
+                        mildBack =
                             neutral |> TiltPitch.receive 62.0
 
+                        tiltedBack =
+                            mildBack |> TiltPitch.receive 69.0
+
                         returnedLevel =
-                            tiltedBack |> TiltPitch.receive 50.0
+                            tiltedBack |> TiltPitch.receive 55.0
                     in
-                    Expect.equal ( TiltPitch.Level, TiltPitch.Backward, TiltPitch.Level )
-                        ( neutral.zone, tiltedBack.zone, returnedLevel.zone )
-            , test "TiltOrientation backward pitch activates brake in Main.sampleP1Input" <|
+                    Expect.equal [ TiltPitch.Level, TiltPitch.Level, TiltPitch.Backward, TiltPitch.Level ]
+                        [ neutral.zone, mildBack.zone, tiltedBack.zone, returnedLevel.zone ]
+            , test "TiltOrientation backward pitch activates brake in Main.sampleP1Input past 22°" <|
                 \_ ->
                     let
                         m0 =
@@ -226,17 +231,21 @@ suite =
                         mNeutral =
                             Main.update (Main.TiltOrientation { available = True, gamma = 0.0, beta = 45.0 }) m0 |> Tuple.first
 
+                        mMildBack =
+                            Main.update (Main.TiltOrientation { available = True, gamma = 0.0, beta = 63.0 }) mNeutral |> Tuple.first
+
                         mBack =
-                            Main.update (Main.TiltOrientation { available = True, gamma = 0.0, beta = 65.0 }) mNeutral |> Tuple.first
+                            Main.update (Main.TiltOrientation { available = True, gamma = 0.0, beta = 70.0 }) mMildBack |> Tuple.first
 
                         mLevel =
-                            Main.update (Main.TiltOrientation { available = True, gamma = 0.0, beta = 46.0 }) mBack |> Tuple.first
+                            Main.update (Main.TiltOrientation { available = True, gamma = 0.0, beta = 50.0 }) mBack |> Tuple.first
 
                         mTouch =
                             Main.update (Main.TouchBrake True) mLevel |> Tuple.first
                     in
                     Expect.all
                         [ \_ -> (Main.sampleP1Input mNeutral).brake |> Expect.within (Expect.Absolute 1.0e-6) 0.0
+                        , \_ -> (Main.sampleP1Input mMildBack).brake |> Expect.within (Expect.Absolute 1.0e-6) 0.0
                         , \_ -> (Main.sampleP1Input mBack).brake |> Expect.within (Expect.Absolute 1.0e-6) 1.0
                         , \_ -> (Main.sampleP1Input mLevel).brake |> Expect.within (Expect.Absolute 1.0e-6) 0.0
                         , \_ -> (Main.sampleP1Input mTouch).brake |> Expect.within (Expect.Absolute 1.0e-6) 1.0

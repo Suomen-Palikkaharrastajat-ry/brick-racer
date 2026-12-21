@@ -20,6 +20,23 @@ import {
   isDocumentHidden,
 } from './vendor/packages/brick-frame-game/runtime/audio-engine.js'
 
+export const MUSIC_MUTED_KEY = 'palikkakehys.racer.musicMuted'
+
+/**
+ * Read the saved music-mute preference. Unlike effects, Brick Racer's music
+ * starts muted (off) by default until the player explicitly switches it on
+ * (`'0'` in storage). Blocked or missing storage keeps music off.
+ */
+export function readMusicMuted(
+  storage = typeof window !== 'undefined' ? window.localStorage : undefined,
+) {
+  try {
+    return storage?.getItem(MUSIC_MUTED_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
 export const MUSIC_TRACKS = ['music-racer-sprint', 'music-racer-alpine']
 
 export const SFX_FILES = {

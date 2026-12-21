@@ -11,12 +11,11 @@ module Racer.TiltPitch exposing
 
 The phone reports its pitch (`beta`, in degrees) as it is held. `calibrate`
 takes the pitch at that moment as level: the neutral point at the start of a
-run. Past 14 degrees of tilt either way the zone changes, and it only changes
-back inside 7 degrees, so a hand wobbling near the edge does not flicker
-between zones. Forward tilt (tipping top of phone away from user) decreases
-beta below neutral, giving positive degrees (neutral - beta > 0) for aero tuck;
-backward tilt (tipping top towards user) increases beta, giving negative degrees
-for service braking.
+run. Forward tilt (tipping top of phone away from user) decreases beta below
+neutral, giving positive degrees (neutral - beta > 0) for aero tuck past 14°
+(releasing inside 7°). Backward tilt (tipping top towards user) increases beta,
+giving negative degrees for service braking past -22° (releasing inside -12°),
+so normal hand wobble while steering does not trigger accidental braking.
 
 The first pitch received sets the neutral point, so the brake works from the
 start of a race; the start of each race calibrates again.
@@ -99,7 +98,7 @@ nextZone deg zone =
             if deg > 14 then
                 Forward
 
-            else if deg < -14 then
+            else if deg < -22 then
                 Backward
 
             else
@@ -113,7 +112,7 @@ nextZone deg zone =
                 Forward
 
         Backward ->
-            if deg > -7 then
+            if deg > -12 then
                 Level
 
             else

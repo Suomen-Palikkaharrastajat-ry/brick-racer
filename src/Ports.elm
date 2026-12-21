@@ -1,11 +1,13 @@
 port module Ports exposing
     ( buildHistoryLoaded
     , modelThumbnailLoaded
+    , musicMutedLoaded
     , playSfx
     , requestModelThumbnails
     , requestThumbnails
     , safeModeChanged
     , saveBuildHistory
+    , setMusicMuted
     , thumbnailLoaded
     , updateAudioState
     , windowBlurred
@@ -84,3 +86,15 @@ port safeModeChanged : (Bool -> msg) -> Sub msg
 keys held then go elsewhere, so the race lets go of its held controls.
 -}
 port windowBlurred : (() -> msg) -> Sub msg
+
+
+{-| Mute or unmute only the background music (leaving sound effects untouched),
+and save the choice in `localStorage` (`main.js`).
+-}
+port setMusicMuted : Bool -> Cmd msg
+
+
+{-| The saved music-mute choice, sent once by `main.js` at start-up (`True`
+by default when nothing is saved, so racer music starts off).
+-}
+port musicMutedLoaded : (Bool -> msg) -> Sub msg

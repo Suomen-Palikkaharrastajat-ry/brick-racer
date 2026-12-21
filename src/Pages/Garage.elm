@@ -97,6 +97,7 @@ type GarageFocus
     | FocusShowGhost
     | FocusQualityMode
     | FocusAudio
+    | FocusMusic
     | FocusFullscreen
     | FocusSlotP1
     | FocusSlotP2
@@ -132,6 +133,7 @@ type alias GarageViewData =
     , qualityMode : QualityMode
     , effectiveQuality : QualityTier
     , audioMuted : Bool
+    , musicMuted : Bool
     , roomCode : String
     , multiplayer : Maybe RoomState
     , connection : Connection
@@ -176,6 +178,7 @@ type alias GarageActions msg =
     , onCycleQualityMode : msg
     , onToggleFullscreen : msg
     , onToggleAudio : msg
+    , onToggleMusic : msg
     , onToggleLanguage : msg
     , onToggleHelp : msg
     , onJoinMultiplayer : String -> msg
@@ -1759,6 +1762,16 @@ viewConfigSection data actions =
             else
                 FeatherIcons.volume2
 
+        musicLabel =
+            RI18n.musicLabel lang data.musicMuted
+
+        musicIcon =
+            if data.musicMuted then
+                MenuIcons.musicOff
+
+            else
+                FeatherIcons.music
+
         ghostLabel =
             if data.showGhost then
                 RI18n.ghostCarOnLabel lang
@@ -1832,6 +1845,11 @@ viewConfigSection data actions =
 
               else
                 RI18n.audioOnLabel lang
+            , if data.musicMuted then
+                RI18n.musicOffLabel lang
+
+              else
+                RI18n.musicOnLabel lang
             ]
                 ++ (if data.isFullscreen then
                         [ RI18n.fullscreenLabel lang ]
@@ -1988,6 +2006,7 @@ viewConfigSection data actions =
                     , span [] [ text qualityBadge ]
                     ]
                 , configToggle "audio-toggle" actions.onToggleAudio audioLabel (not data.audioMuted) audioIcon (Just BtnView) FocusAudio
+                , configToggle "music-toggle" actions.onToggleMusic musicLabel (not data.musicMuted) musicIcon Nothing FocusMusic
                 , configToggle "fullscreen-toggle" actions.onToggleFullscreen fsLabel data.isFullscreen fsIcon Nothing FocusFullscreen
                 ]
             , div

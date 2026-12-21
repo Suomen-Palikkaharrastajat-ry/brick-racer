@@ -277,6 +277,7 @@ type alias Model =
     , coarsePointer : Bool
     , showTouchControls : Bool
     , audioMuted : Bool
+    , musicMuted : Bool
     , leaderboard : Leaderboard
     , pasteText : String
     , pasteError : Maybe String
@@ -369,6 +370,8 @@ type Msg
     | ToggleShowGhost
     | ToggleGarageHelp
     | ToggleAudioMute
+    | ToggleMusic
+    | MusicMutedLoaded Bool
     | ToggleRaceMode
     | SetPlayMode Garage.PlayMode
     | SetRaceMode RaceMode
@@ -569,6 +572,7 @@ init flags =
                 , coarsePointer = flags.coarsePointer
                 , showTouchControls = flags.coarsePointer
                 , audioMuted = flags.savedAudioMuted
+                , musicMuted = True
                 , leaderboard = Leaderboard.decodeLeaderboard flags.savedLeaderboardJson
                 , pasteText = ""
                 , pasteError = Nothing
@@ -940,6 +944,24 @@ updateRace msg model =
             ( nextModel
             , Cmd.batch [ GamePorts.setAudioMuted nextMuted, audioCmd ]
             )
+
+        ToggleMusic ->
+            let
+                nextMuted =
+                    not model.musicMuted
+
+                nextModel =
+                    { model | musicMuted = nextMuted }
+
+                audioCmd =
+                    raceAudioCmd nextModel
+            in
+            ( nextModel
+            , Cmd.batch [ Ports.setMusicMuted nextMuted, audioCmd ]
+            )
+
+        MusicMutedLoaded saved ->
+            ( { model | musicMuted = saved }, Cmd.none )
 
         ToggleRaceMode ->
             let
@@ -2314,6 +2336,7 @@ handlePageGamepad raw model =
                                    , Garage.FocusShowGhost
                                    , Garage.FocusQualityMode
                                    , Garage.FocusAudio
+                                   , Garage.FocusMusic
                                    , Garage.FocusFullscreen
                                    , Garage.FocusLanguage
                                    , Garage.FocusHelp
@@ -2399,6 +2422,9 @@ handlePageGamepad raw model =
 
                                 Garage.FocusAudio ->
                                     update ToggleAudioMute m1
+
+                                Garage.FocusMusic ->
+                                    update ToggleMusic m1
 
                                 Garage.FocusLanguage ->
                                     update ToggleLanguage m1
@@ -5448,6 +5474,7 @@ subscriptions model =
         , GamePorts.binaryHashDecoded BinaryHashDecoded
         , Ports.buildHistoryLoaded BuildHistoryLoaded
         , Ports.safeModeChanged SafeModeChanged
+        , Ports.musicMutedLoaded MusicMutedLoaded
         , GamePorts.qualityLoaded QualityLoaded
         , GamePorts.qualityModeLoaded QualityModeLoaded
         , GamePorts.qualityStepDown QualityStepDown
@@ -5610,6 +5637,7 @@ view model =
                     , qualityMode = model.qualityMode
                     , effectiveQuality = effectiveQuality model
                     , audioMuted = model.audioMuted
+                    , musicMuted = model.musicMuted
                     , roomCode = model.roomCodeInput
                     , multiplayer = model.multiplayer
                     , connection = model.connection
@@ -5644,6 +5672,7 @@ view model =
                     , onCycleQualityMode = CycleQualityMode
                     , onToggleFullscreen = ToggleFullscreen
                     , onToggleAudio = ToggleAudioMute
+                    , onToggleMusic = ToggleMusic
                     , onToggleLanguage = ToggleLanguage
                     , onToggleHelp = ToggleGarageHelp
                     , onJoinMultiplayer = JoinMultiplayer
@@ -5710,6 +5739,7 @@ view model =
                                     , countdown = p2CountdownMaybe
                                     , crashRecovery = p2CrashMaybe
                                     , audioMuted = model.audioMuted
+                                    , musicMuted = model.musicMuted
                                     , splitDelta = p2.splitDelta
                                     , splitFlash = Nothing
                                     , hudAlert = p2.hudAlert
@@ -5756,6 +5786,7 @@ view model =
                         , countdown = countdownMaybe
                         , crashRecovery = crashMaybe
                         , audioMuted = model.audioMuted
+                        , musicMuted = model.musicMuted
                         , splitDelta = race.splitDelta
                         , splitFlash = race.splitFlash |> Maybe.map .time
                         , hudAlert = race.hudAlert
@@ -5773,6 +5804,7 @@ view model =
                         { onGoMenu = BackToMenu
                         , onRespawnCheckpoint = RespawnCheckpoint
                         , onToggleAudio = ToggleAudioMute
+                        , onToggleMusic = ToggleMusic
                         , onTouchSteerLeft = TouchSteerLeft
                         , onTouchSteerRight = TouchSteerRight
                         , onTouchBrake = TouchBrake
