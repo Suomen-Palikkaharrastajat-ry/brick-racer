@@ -66,7 +66,6 @@ import Racer.SceneryParts as SceneryParts exposing (ShatterPlan(..))
 import Racer.TerrainMesh as TerrainMesh exposing (TrackRenderBundle)
 import Racer.TerrainShader as TerrainShader exposing (TerrainVertex)
 import Racer.TiltPitch as TiltPitch
-import Racer.TouchBrake as TouchBrake
 import Racer.Track as Track
 import Racer.Types
     exposing
@@ -230,7 +229,6 @@ type alias TouchState =
     , brake : Bool
     , tuck : Bool
     , drift : Bool
-    , steerTouch : TouchBrake.SteerTouch
     }
 
 
@@ -435,8 +433,8 @@ type Msg
     | TiltSteerChanged Float
     | TiltOrientation { available : Bool, gamma : Float, beta : Float }
     | GamepadUpdated Gamepad.State
-    | TouchSteerLeft TouchBrake.PadPress
-    | TouchSteerRight TouchBrake.PadPress
+    | TouchSteerLeft Bool
+    | TouchSteerRight Bool
     | TouchBrake Bool
     | TouchTuck Bool
     | TouchDrift Bool
@@ -582,7 +580,6 @@ init flags =
                     , brake = False
                     , tuck = False
                     , drift = False
-                    , steerTouch = TouchBrake.none
                     }
                 , tilt =
                     { enabled = False
@@ -2008,19 +2005,19 @@ updateRace msg model =
         GamepadUpdated raw ->
             handleGamepadUpdate raw model
 
-        TouchSteerLeft pad ->
+        TouchSteerLeft held ->
             let
                 t =
                     model.touch
             in
-            ( { model | touch = { t | left = pad.held, steerTouch = TouchBrake.press TouchBrake.Left pad t.steerTouch } }, Cmd.none )
+            ( { model | touch = { t | left = held } }, Cmd.none )
 
-        TouchSteerRight pad ->
+        TouchSteerRight held ->
             let
                 t =
                     model.touch
             in
-            ( { model | touch = { t | right = pad.held, steerTouch = TouchBrake.press TouchBrake.Right pad t.steerTouch } }, Cmd.none )
+            ( { model | touch = { t | right = held } }, Cmd.none )
 
         TouchBrake held ->
             let
@@ -4664,8 +4661,7 @@ sampleP1Input model =
             , handbrake = held " " || held "Spacebar" || model.touch.drift
             }
     in
-    TouchBrake.withSteerBrake model.touch.steerTouch
-        (GamepadControl.combine (Gamepad.state model.gamepad1) baseInput)
+    GamepadControl.combine (Gamepad.state model.gamepad1) baseInput
 
 
 sampleP2Input : Model -> InputState
@@ -5409,7 +5405,6 @@ emptyTouch =
     , brake = False
     , tuck = False
     , drift = False
-    , steerTouch = TouchBrake.none
     }
 
 
@@ -5726,7 +5721,6 @@ view model =
                                     , touchBrakeHeld = False
                                     , touchTuckHeld = False
                                     , touchDriftHeld = False
-                                    , steerBrakeActive = False
                                     , braking = (sampleP2Input model).brake > 0
                                     , xboxConnected = Gamepad.isConnected model.gamepad2
                                     }
@@ -5773,7 +5767,6 @@ view model =
                         , touchBrakeHeld = model.touch.brake
                         , touchTuckHeld = model.touch.tuck
                         , touchDriftHeld = model.touch.drift
-                        , steerBrakeActive = TouchBrake.braking model.touch.steerTouch
                         , braking = (sampleP1Input model).brake > 0
                         , xboxConnected = Gamepad.isConnected model.gamepad1 || Gamepad.isConnected model.gamepad2
                         }

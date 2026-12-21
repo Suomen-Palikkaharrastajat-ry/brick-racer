@@ -111,7 +111,6 @@ hudDataWith lang isBraking =
     , touchBrakeHeld = False
     , touchTuckHeld = False
     , touchDriftHeld = False
-    , steerBrakeActive = False
     , braking = isBraking
     , xboxConnected = False
     }
@@ -241,6 +240,29 @@ suite =
                         , \_ -> (Main.sampleP1Input mBack).brake |> Expect.within (Expect.Absolute 1.0e-6) 1.0
                         , \_ -> (Main.sampleP1Input mLevel).brake |> Expect.within (Expect.Absolute 1.0e-6) 0.0
                         , \_ -> (Main.sampleP1Input mTouch).brake |> Expect.within (Expect.Absolute 1.0e-6) 1.0
+                        ]
+                        ()
+            , test "TouchSteerLeft and TouchSteerRight steer without pressing brake on mobile" <|
+                \_ ->
+                    let
+                        m0 =
+                            Main.init initFlags |> Tuple.first
+
+                        mLeft =
+                            Main.update (Main.TouchSteerLeft True) m0 |> Tuple.first
+
+                        mRight =
+                            Main.update (Main.TouchSteerRight True) m0 |> Tuple.first
+
+                        mBrake =
+                            Main.update (Main.TouchBrake True) mLeft |> Tuple.first
+                    in
+                    Expect.all
+                        [ \_ -> (Main.sampleP1Input mLeft).steer |> Expect.lessThan 0.0
+                        , \_ -> (Main.sampleP1Input mLeft).brake |> Expect.within (Expect.Absolute 1.0e-6) 0.0
+                        , \_ -> (Main.sampleP1Input mRight).steer |> Expect.greaterThan 0.0
+                        , \_ -> (Main.sampleP1Input mRight).brake |> Expect.within (Expect.Absolute 1.0e-6) 0.0
+                        , \_ -> (Main.sampleP1Input mBrake).brake |> Expect.within (Expect.Absolute 1.0e-6) 1.0
                         ]
                         ()
             ]

@@ -293,7 +293,6 @@ xboxUiAndMenuSuite =
             , touchBrakeHeld = False
             , touchTuckHeld = False
             , touchDriftHeld = False
-            , steerBrakeActive = False
             , braking = False
             , xboxConnected = xboxConn
             }
@@ -901,11 +900,6 @@ xboxUiAndMenuSuite =
                             hudActions
                             |> Query.fromHtml
 
-                    braking =
-                        HUD.viewHudOverlay { base | showTouchControls = True, steerBrakeActive = True } hudActions
-                            |> Query.fromHtml
-                            |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "hud-steer-brake") ]
-
                     splitView =
                         Race.view
                             (TerrainMesh.buildTrackRenderBundle testTrack)
@@ -950,13 +944,6 @@ xboxUiAndMenuSuite =
                     , \_ ->
                         alerting
                             |> Query.findAll [ Selector.class "hud-notice-text", Selector.text "+1.2 s" ]
-                            |> Query.count (Expect.equal 1)
-                    , \_ -> Query.has [ Selector.class "hud-notice-text" ] braking
-                    , -- `HudScale.icon` (class hud-icon, which elm-test's class
-                      -- selectors cannot see on an SVG) hides it from screen readers.
-                      \_ ->
-                        braking
-                            |> Query.findAll [ Selector.tag "svg", Selector.attribute (Attr.attribute "aria-hidden" "true") ]
                             |> Query.count (Expect.equal 1)
                     , \_ ->
                         Query.fromHtml splitView
